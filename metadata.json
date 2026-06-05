@@ -1,0 +1,6 @@
+{
+  "name": "O.N.D.A. - Performance Mental",
+  "description": "Sistema de Otimização Neuroemocional de Desempenho Atlético para atletas de alta performance de elite.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
