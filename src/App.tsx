@@ -4,11 +4,14 @@
  */
 
 import { useState, useEffect, useRef, FormEvent } from 'react';
+import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
+import { activationsLibrary, ActivationConfig, ActivationStep } from './activations';
+import { getCoachRecommendation, CoachRecommendation } from './coach';
 import { 
-  Activity, AlertTriangle, Award, BookOpen, Brain, Calendar, Check, CheckCircle, 
+  Activity, AlertTriangle, Award, Bell, BookOpen, Brain, Calendar, Check, CheckCircle, 
   ChevronRight, Clock, Compass, Database, FileText, Heart, Home, Info, Layers, 
   Lock, LogOut, MessageSquare, Play, Plus, RefreshCw, Sliders, Sparkles, 
-  TrendingUp, User, Users, Video, Volume2, Zap
+  Trash2, Edit, TrendingUp, User, Users, Video, Volume2, Zap
 } from 'lucide-react';
 import { 
   AtletaPerfil, DiagnosticoScore, DiarioRegistro, TemporadaEvento, 
@@ -26,6 +29,32 @@ export default function App() {
   const [journals, setJournals] = useState<DiarioRegistro[]>([]);
   const [events, setEvents] = useState<TemporadaEvento[]>([]);
   const [protocols, setProtocols] = useState<ProtocoloUtilizacao[]>([]);
+  const [sessionHistory, setSessionHistory] = useState<any[]>([
+    {
+      session_id: 'sess-1',
+      athlete_id: 'simulated-medina',
+      started_at: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+      ended_at: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 + 10 * 60000).toISOString(),
+      initial_state: 'Hipervigilância',
+      recommended_activation: 'RESET',
+      activation_executed: 'RESET',
+      completed: true,
+      final_state: 'Mais estável',
+      duration: 600
+    },
+    {
+      session_id: 'sess-2',
+      athlete_id: 'simulated-medina',
+      started_at: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
+      ended_at: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000 + 5 * 60000).toISOString(),
+      initial_state: 'Letargia',
+      recommended_activation: 'IGNITION',
+      activation_executed: 'IGNITION',
+      completed: true,
+      final_state: 'Mais desperto',
+      duration: 300
+    }
+  ]);
   const [reports, setReports] = useState<RelatorioPosEvento[]>([]);
   const [documentary, setDocumentary] = useState<ItemDocumentario[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -63,14 +92,252 @@ export default function App() {
   const [protocolLogForm, setProtocolLogForm] = useState({ focoAntes: 5, focoDepois: 8, impacto: '' });
 
   // User Session & Supabase integration states
-  const [currentUser, setCurrentUser] = useState<{ id: string; email: string; nome: string } | null>(null);
+  const [currentUser, setCurrentUser] = useState<{ id: string; email: string; nome: string; role?: 'atleta' | 'coach' | 'admin' } | null>(null);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [authEmail, setAuthEmail] = useState<string>('');
   const [authPassword, setAuthPassword] = useState<string>('');
   const [authNome, setAuthNome] = useState<string>('');
+  const [authChosenRole, setAuthChosenRole] = useState<'atleta' | 'coach' | 'admin'>('atleta');
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [supabaseStatus, setSupabaseStatus] = useState<{ active: boolean; url: string | null } | null>(null);
+  const [supabaseStatus, setSupabaseStatus] = useState<{ active: boolean; url: string | null; isPlaceholder?: boolean; errorReason?: string | null } | null>(null);
+
+  // Session & Checkin Sprint 1 States
+  const [showCheckinModal, setShowCheckinModal] = useState<boolean>(false);
+  const [checkinStateSelection, setCheckinStateSelection] = useState<string>('');
+  
+  const [showSessionModal, setShowSessionModal] = useState<boolean>(false);
+  const [currentSession, setCurrentSession] = useState<any>(null);
+  const [sessionTimer, setSessionTimer] = useState<number>(0);
+  const [isSessionTimerRunning, setIsSessionTimerRunning] = useState<boolean>(false);
+  const [showSessionFeedback, setShowSessionFeedback] = useState<boolean>(false);
+  const [sessionFeedbackInput, setSessionFeedbackInput] = useState<string>('');
+
+  // Sprint 2: Activation Engine States
+  const [activationStepIndex, setActivationStepIndex] = useState<number>(0);
+  const [activationStepTimeLeft, setActivationStepTimeLeft] = useState<number>(0);
+  const [activeActivationConfig, setActiveActivationConfig] = useState<ActivationConfig | null>(null);
+
+  // Sprint 3: Coach Engine States
+  const [showCoachRecommendationModal, setShowCoachRecommendationModal] = useState<boolean>(false);
+  const [currentCoachInsight, setCurrentCoachInsight] = useState<CoachRecommendation | null>(null);
+
+  // SaaS Multi-Role States
+  const [mentorsList, setMentorsList] = useState<any[]>([]);
+  const [athletesList, setAthletesList] = useState<any[]>([]);
+  const [selectedAthleteId, setSelectedAthleteId] = useState<string>('simulated-medina');
+  const [showCoachEntranceSelector, setShowCoachEntranceSelector] = useState<boolean>(false);
+  
+  // Admin form state for Mentor creation/editing
+  const [newMentorForm, setNewMentorForm] = useState({
+    nome: '', email: '', especialidade: '', telefone: '', regiao: '', atletasMaximos: 10, senha: '123'
+  });
+  const [editingMentorId, setEditingMentorId] = useState<string | null>(null);
+  const [showMentorModal, setShowMentorModal] = useState(false);
+  const [diagnosticResult, setDiagnosticResult] = useState<any>(null);
+  const [diagnosticLoading, setDiagnosticLoading] = useState<boolean>(false);
+
+  // Mentor form state for Athlete registration (complete fields!)
+  const [newAthleteForm, setNewAthleteForm] = useState({
+    nome: '',
+    email: '',
+    senha: '123',
+    modalidade: 'Surf de Alta Performance',
+    rankingAtual: 'Championship Tour Candidate',
+    objetivoPrincipal: 'Equilíbrio mental e foco total',
+    fotoUrl: 'https://images.unsplash.com/photo-1544816155-12df9643f363?auto=format&fit=crop&q=80&w=400',
+    historicoEsportivo: 'Treinado nas bases táticas nacionais e sintonizado no ecossistema O.N.D.A.',
+    patrocinadoresText: 'Red Bull, Oakley, Volcom',
+    coachMental: 'Dr. Roberto Marques',
+    preparadorFisico: 'Preparador Padrão',
+    shaper: 'Beto Pranchas',
+    empresario: 'Manager Prime',
+    historicoEmocional: 'Estável com alta responsividade reativa',
+    historicoLesoesText: 'Nenhuma lesão ativa recente',
+    mentorId: 'mentor-1'
+  });
+  const [showAthleteModal, setShowAthleteModal] = useState(false);
+
+  const fetchSaaSData = async () => {
+    try {
+      const resM = await fetch('/api/saas/mentors').then(r => r.json());
+      setMentorsList(resM);
+    } catch (e) {
+      console.error('Erro ao buscar mentores:', e);
+    }
+    try {
+      let url = '/api/saas/athletes';
+      const storedUser = localStorage.getItem('onda_user');
+      let parsed = currentUser;
+      if (!parsed && storedUser) {
+        try { parsed = JSON.parse(storedUser); } catch(e) {}
+      }
+      if (parsed?.role === 'coach') {
+        url = `/api/saas/athletes?mentorId=${parsed.id}`;
+      }
+      const resA = await fetch(url).then(r => r.json());
+      setAthletesList(resA);
+    } catch (e) {
+      console.error('Erro ao buscar atletas:', e);
+    }
+  };
+
+  const runDiagnostic = async () => {
+    setDiagnosticLoading(true);
+    setDiagnosticResult(null);
+    try {
+      const response = await fetch('/api/admin/supabase-diagnostic');
+      const data = await response.json();
+      setDiagnosticResult(data);
+    } catch (err: any) {
+      setDiagnosticResult({ status: 'error', message: 'Erro na requisição: ' + err.message });
+    } finally {
+      setDiagnosticLoading(false);
+    }
+  };
+
+  const handleSaveMentor = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newMentorForm.nome || !newMentorForm.email) {
+      alert('Nome e E-mail são obrigatórios.');
+      return;
+    }
+
+    try {
+      const url = editingMentorId ? `/api/saas/mentors/${editingMentorId}` : '/api/saas/mentors';
+      const method = editingMentorId ? 'PUT' : 'POST';
+      
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newMentorForm)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Erro ao salvar mentor.');
+      
+      alert(data.message);
+      setNewMentorForm({ nome: '', email: '', especialidade: '', telefone: '', regiao: '', atletasMaximos: 10, senha: '123' });
+      setEditingMentorId(null);
+      setShowMentorModal(false);
+      fetchSaaSData();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const handleDeleteMentor = async (id: string) => {
+    if (!confirm('Deseja realmente remover este mentor da plataforma?')) return;
+    try {
+      const res = await fetch(`/api/saas/mentors/${id}`, { method: 'DELETE' });
+      const data = await res.json();
+      alert(data.message);
+      fetchSaaSData();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const handleRegisterAthlete = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newAthleteForm.nome || !newAthleteForm.email) {
+       alert('Nome e E-mail são obrigatórios.');
+       return;
+    }
+
+    try {
+      const patrocinadores = newAthleteForm.patrocinadoresText.split(',').map(p => p.trim()).filter(Boolean);
+      const historicoLesoes = newAthleteForm.historicoLesoesText.split(',').map(l => l.trim()).filter(Boolean);
+      
+      const resolvedMentorId = (currentRole === 'coach' && currentUser) 
+        ? currentUser.id 
+        : (newAthleteForm.mentorId || 'mentor-1');
+
+      const bodyToSend = {
+        nome: newAthleteForm.nome,
+        email: newAthleteForm.email,
+        senha: newAthleteForm.senha,
+        modalidade: newAthleteForm.modalidade,
+        rankingAtual: newAthleteForm.rankingAtual,
+        objetivoPrincipal: newAthleteForm.objetivoPrincipal,
+        fotoUrl: newAthleteForm.fotoUrl,
+        historicoEsportivo: newAthleteForm.historicoEsportivo,
+        patrocinadores,
+        equipeTecnica: {
+          coachMental: newAthleteForm.coachMental,
+          preparadorFisico: newAthleteForm.preparadorFisico,
+          shaper: newAthleteForm.shaper,
+          empresario: newAthleteForm.empresario
+        },
+        historicoEmocional: newAthleteForm.historicoEmocional,
+        historicoLesoes,
+        linhaDoTempoCarreira: [
+          { ano: new Date().getFullYear().toString(), titulo: 'Mapeamento de Elite', descricao: 'Atleta integrado ao O.N.D.A. Core.' }
+        ],
+        mentorId: resolvedMentorId
+      };
+
+      const res = await fetch('/api/saas/athletes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyToSend)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Erro ao cadastrar atleta.');
+
+      alert(data.message);
+      setShowAthleteModal(false);
+      
+      // Auto-select the newly registered athlete!
+      if (data.athlete && data.athlete.id) {
+        selectAthleteContext(data.athlete.id);
+      }
+      
+      // Reset form structure
+      setNewAthleteForm({
+        nome: '',
+        email: '',
+        senha: '123',
+        modalidade: 'Surf de Alta Performance',
+        rankingAtual: 'Championship Tour Candidate',
+        objetivoPrincipal: 'Equilíbrio mental e foco total',
+        fotoUrl: 'https://images.unsplash.com/photo-1544816155-12df9643f363?auto=format&fit=crop&q=80&w=400',
+        historicoEsportivo: 'Treinado nas bases táticas nacionais e sintonizado no ecossistema O.N.D.A.',
+        patrocinadoresText: 'Red Bull, Oakley, Volcom',
+        coachMental: 'Dr. Roberto Marques',
+        preparadorFisico: 'Preparador Padrão',
+        shaper: 'Beto Pranchas',
+        empresario: 'Manager Prime',
+        historicoEmocional: 'Estável com alta responsividade reativa',
+        historicoLesoesText: 'Nenhuma lesão ativa recente',
+        mentorId: resolvedMentorId
+      });
+      fetchSaaSData();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const handleDeleteAthlete = async (id: string) => {
+    if (!confirm('Deseja deletar este atleta de elite do ecossistema?')) return;
+    try {
+      const res = await fetch(`/api/saas/athletes/${id}`, { method: 'DELETE' });
+      const data = await res.json();
+      alert(data.message);
+      fetchSaaSData();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const selectAthleteContext = (athleteId: string) => {
+    setSelectedAthleteId(athleteId);
+    if (athleteId) {
+      localStorage.setItem('onda_selected_athlete_id', athleteId);
+    } else {
+      localStorage.removeItem('onda_selected_athlete_id');
+    }
+    fetchAllData(athleteId);
+  };
 
   // Load Database Seeds from Express Server
   const fetchAllData = async (userIdToUse?: string) => {
@@ -115,11 +382,30 @@ export default function App() {
   useEffect(() => {
     const storedUser = localStorage.getItem('onda_user');
     let uid = 'simulated-medina';
+    
     if (storedUser) {
       try {
         const parsed = JSON.parse(storedUser);
         setCurrentUser(parsed);
         uid = parsed.id;
+        if (parsed.role) {
+          setCurrentRole(parsed.role);
+          if (parsed.role === 'coach') {
+            setActiveTab('coach-suite');
+            const storedAthleteId = localStorage.getItem('onda_selected_athlete_id') || '';
+            setSelectedAthleteId(storedAthleteId);
+            if (storedAthleteId) {
+              uid = storedAthleteId;
+            } else {
+              uid = '';
+              setShowCoachEntranceSelector(true);
+            }
+          } else if (parsed.role === 'admin') {
+            setActiveTab('admin-suite');
+          } else {
+            setActiveTab('dashboard');
+          }
+        }
       } catch (e) {
         console.warn('Failed parsing stored user session.');
       }
@@ -129,11 +415,17 @@ export default function App() {
     fetch('/api/auth/config')
       .then(r => r.json())
       .then(cfg => {
-        setSupabaseStatus({ active: cfg.supabaseActive, url: cfg.supabaseUrl });
+        setSupabaseStatus({ 
+          active: cfg.supabaseActive, 
+          url: cfg.supabaseUrl,
+          isPlaceholder: cfg.isPlaceholder,
+          errorReason: cfg.errorReason
+        });
       })
       .catch(e => console.error(e));
 
     fetchAllData(uid);
+    fetchSaaSData();
   }, []);
 
   // Back-end Integration API Posters
@@ -240,7 +532,7 @@ export default function App() {
     setNewReportInput({
       eventoId: '', eventoNome: '', resultado: '', emocoesPre: '', emocoesDurante: '', emocoesPos: '', aprendizados: '', ajustesMindset: ''
     });
-    alert('Relatório pós-bateria compilado e analisado pela O.N.D.A. AI.');
+    alert('Fechamento da Performance compilado e analisado pela Coach O.N.D.A..');
   };
 
   const handleSaveDocMedia = async () => {
@@ -337,6 +629,35 @@ export default function App() {
     return () => clearInterval(interval);
   }, [isTimerRunning, protocolTimer, activeProtocol]);
 
+  useEffect(() => {
+    let interval: any;
+    if (isSessionTimerRunning && currentSession) {
+      interval = setInterval(() => {
+        setSessionTimer((prev) => prev + 1);
+
+        if (activeActivationConfig) {
+          setActivationStepTimeLeft((prev) => {
+            if (prev <= 1) {
+              if (activationStepIndex < activeActivationConfig.steps.length - 1) {
+                const nextIndex = activationStepIndex + 1;
+                setActivationStepIndex(nextIndex);
+                return activeActivationConfig.steps[nextIndex].durationSeconds || 0;
+              } else {
+                setIsSessionTimerRunning(false);
+                setShowSessionFeedback(true);
+                return 0;
+              }
+            }
+            return prev - 1;
+          });
+        }
+      }, 1000);
+    } else {
+      clearInterval(interval);
+    }
+    return () => clearInterval(interval);
+  }, [isSessionTimerRunning, currentSession, activeActivationConfig, activationStepIndex]);
+
   const launchProtocol = (tipo: 'FLOW' | 'PRESENCA' | 'RESET') => {
     setActiveProtocol(tipo);
     setProtocolStep(0);
@@ -365,7 +686,8 @@ export default function App() {
       const body = {
         email: authEmail,
         password: authPassword,
-        nome: authNome
+        nome: authNome,
+        role: authChosenRole
       };
       
       const res = await fetch(endpoint, {
@@ -384,7 +706,26 @@ export default function App() {
       setCurrentUser(userObj);
       
       // Load user customized datasets
-      fetchAllData(userObj.id);
+      const finalRole = userObj.role || authChosenRole || 'atleta';
+      setCurrentRole(finalRole);
+      
+      if (finalRole === 'coach') {
+        setSelectedAthleteId('');
+        localStorage.removeItem('onda_selected_athlete_id');
+        setActiveTab('coach-suite');
+        setShowCoachEntranceSelector(true);
+        fetchAllData(''); // Load empty data context first
+      } else {
+        fetchAllData(userObj.id);
+      }
+      
+      fetchSaaSData();
+      
+      if (finalRole === 'admin') {
+        setActiveTab('admin-suite');
+      } else if (finalRole !== 'coach') {
+        setActiveTab('dashboard');
+      }
       
       alert(data.message);
     } catch (err: any) {
@@ -395,16 +736,21 @@ export default function App() {
   };
   
   const handleGuestLogin = () => {
-    const guest = { id: 'simulated-medina', email: 'guest@medina.com', nome: 'Gabriel Medina (Convidado)' };
+    const guest = { id: 'simulated-guigui', email: 'guest@guigui.com', nome: 'Wiggolly Dantas (Convidado)', role: 'atleta' as const };
     localStorage.setItem('onda_user', JSON.stringify(guest));
     setCurrentUser(guest);
-    fetchAllData('simulated-medina');
+    setCurrentRole('atleta');
+    setActiveTab('dashboard');
+    fetchAllData('simulated-guigui');
   };
   
   const handleLogout = () => {
     localStorage.removeItem('onda_user');
     setCurrentUser(null);
     setAthlete(null);
+    setSelectedAthleteId('');
+    setCurrentRole('atleta');
+    setActiveTab('dashboard');
   };
 
   // Compute calculated metrics
@@ -439,17 +785,10 @@ export default function App() {
           </div>
           
           <div className="flex items-center gap-2 text-xs font-mono">
-            {supabaseStatus?.active ? (
-              <span className="px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center gap-1.5 flex-row">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Sincronização Supabase: Conectado
-              </span>
-            ) : (
-              <span className="px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center gap-1.5 flex-row">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                Estágio: Sandbox Local (Pronto para Chaves)
-              </span>
-            )}
+            <span className="px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center gap-1.5 flex-row">
+              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
+              Conexão Segura Ativa • ONDA OS
+            </span>
           </div>
         </header>
 
@@ -463,7 +802,7 @@ export default function App() {
               </div>
               <h2 className="text-xl font-bold text-white tracking-tight">Otimização Neuroemocional de Desempenho Atlético</h2>
               <p className="text-xs text-slate-400 leading-relaxed max-w-xs mx-auto">
-                Inicialize seu passaporte de inteligência mental para gerenciar de ponta a ponta a sua temporada com o O.N.D.A. OS.
+                Inicialize seu passaporte de inteligência mental para gerenciar de ponta a ponta o desempenho de elite com o O.N.D.A. OS.
               </p>
             </div>
 
@@ -475,14 +814,33 @@ export default function App() {
                 </div>
               )}
 
+              {/* ROLE SELECTION DROPDOWN - ONLY SHOWN IN SIGNUP */}
               {authMode === 'signup' && (
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block">Nome do Atleta / Admin</label>
+                  <label className="text-[10px] font-mono uppercase tracking-wider text-slate-300 font-bold block">Seu Papel de Acesso</label>
+                  <select
+                    value={authChosenRole}
+                    onChange={(e) => setAuthChosenRole(e.target.value as any)}
+                    className="w-full bg-slate-950 border border-white/10 rounded-xl px-4 py-3 text-xs text-slate-200 focus:outline-none focus:border-cyan-500/50 transition cursor-pointer font-sans"
+                  >
+                    <option value="atleta">Atleta de Elite (Acesso ao Cockpit e Diários)</option>
+                    <option value="coach">Mentor Clínico / Coach (Acompanhamento e Prontuários)</option>
+                    <option value="admin">Diretoria Master / Diretor (Gestão de Licenças e Mentores)</option>
+                  </select>
+                  <p className="text-[10px] text-slate-500 font-sans mt-1">
+                    Selecione o seu perfil operacional para sintonizar a interface correta de fábrica.
+                  </p>
+                </div>
+              )}
+
+              {authMode === 'signup' && (
+                <div className="space-y-1">
+                  <label className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block">Nome Completo</label>
                   <input
                     type="text"
                     value={authNome}
                     onChange={(e) => setAuthNome(e.target.value)}
-                    placeholder="ex: Gabriel Medina"
+                    placeholder="ex: Wiggolly Dantas"
                     className="w-full bg-slate-950 border border-white/5 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 transition"
                     required
                   />
@@ -516,7 +874,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={authLoading}
-                className="w-full bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-slate-950 font-bold py-3.5 px-4 rounded-xl text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-cyan-400/10 cursor-pointer disabled:opacity-50"
+                className="w-full bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-slate-950 font-bold py-3.5 px-4 rounded-xl text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-cyan-400/10 cursor-pointer disabled:opacity-50 mt-2"
               >
                 {authLoading ? (
                   <>
@@ -535,13 +893,13 @@ export default function App() {
             <div className="text-center space-y-4">
               <div className="text-xs text-slate-400">
                 {authMode === 'login' ? (
-                  <span>Ainda não possui login? <button type="button" onClick={() => { setAuthMode('signup'); setAuthError(null); }} className="text-cyan-400 font-bold hover:underline">Cadastrar Atleta</button></span>
+                  <span>Ainda não possui login? <button type="button" onClick={() => { setAuthMode('signup'); setAuthError(null); }} className="text-cyan-400 font-bold hover:underline">Criar Nova Conta</button></span>
                 ) : (
                   <span>Já possui passaporte ativo? <button type="button" onClick={() => { setAuthMode('login'); setAuthError(null); }} className="text-cyan-400 font-bold hover:underline">Entrar na Conta</button></span>
                 )}
               </div>
 
-              <div className="relative flex py-2 items-center-row">
+              <div className="relative flex py-2 items-center">
                 <div className="flex-grow border-t border-white/5"></div>
                 <span className="flex-shrink mx-4 text-[10px] font-mono text-slate-500 uppercase tracking-widest">Acesso Rápido</span>
                 <div className="flex-grow border-t border-white/5"></div>
@@ -553,7 +911,7 @@ export default function App() {
                 className="w-full bg-slate-950 hover:bg-slate-900 border border-white/5 text-slate-300 font-bold py-3 rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer flex-row"
               >
                 <User className="w-4 h-4 text-cyan-400" />
-                <span>Entrar como Convidado (Modo Demonstração Medina)</span>
+                <span>Entrar como Convidado (Guigui 2026)</span>
               </button>
             </div>
           </div>
@@ -569,6 +927,114 @@ export default function App() {
       </div>
     );
   }
+
+  const restrictedAthleteTabs = ['dashboard', 'perfil', 'diagnostico', 'diario', 'protocolos', 'temporada', 'posevento', 'biblioteca', 'onda-ai'];
+  const isAthleteTabBlocked = (currentRole === 'coach') && !selectedAthleteId && restrictedAthleteTabs.includes(activeTab);
+
+  const handleCheckinSubmit = () => {
+    if (!checkinStateSelection) {
+      alert('Selecione um estado para continuar.');
+      return;
+    }
+    
+    // Sprint 3: Motor de Decisão O.N.D.A.
+    const recommendation = getCoachRecommendation(checkinStateSelection, journals);
+    const rec = recommendation.recommendedActivationId;
+
+    const session: any = {
+      session_id: `sess-${Date.now()}`,
+      athlete_id: athlete?.id || 'simulated-medina',
+      started_at: new Date().toISOString(),
+      ended_at: null,
+      initial_state: checkinStateSelection,
+      recommended_activation: rec,
+      activation_executed: rec, // Default to recommended
+      completed: false,
+      final_state: '',
+      feedback: '',
+      metadata: {
+        coachInsight: recommendation
+      }
+    };
+
+    const config = activationsLibrary[rec];
+
+    setCurrentSession(session);
+    setActiveActivationConfig(config);
+    setCurrentCoachInsight(recommendation);
+    
+    setActivationStepIndex(0);
+    setActivationStepTimeLeft(config?.steps[0]?.durationSeconds || 0);
+
+    setShowCheckinModal(false);
+    setShowCoachRecommendationModal(true);
+    setCheckinStateSelection('');
+  };
+
+  const handleStartRecommendedSession = () => {
+    setShowCoachRecommendationModal(false);
+    setShowSessionModal(true);
+    setSessionTimer(0);
+    setIsSessionTimerRunning(true);
+  };
+
+  const handleFinishSession = () => {
+    setIsSessionTimerRunning(false);
+    setShowSessionFeedback(true);
+  };
+
+  const handleSaveSessionFeedback = () => {
+    if (!sessionFeedbackInput) {
+      alert('Por favor, informe seu estado final.');
+      return;
+    }
+    
+    // Register the session in history
+    const completedSession = {
+      ...currentSession,
+      ended_at: new Date().toISOString(),
+      completed: true,
+      final_state: sessionFeedbackInput,
+      duration: sessionTimer
+    };
+
+    // Update Dashboard (simulated locally)
+    const newJournal = {
+      id: `j-${Date.now()}`,
+      data: new Date().toISOString().split('T')[0],
+      energia: completedSession.initial_state === 'Letargia' ? 4 : 8,
+      confianca: 7,
+      clareza: 8,
+      presenca: 9,
+      motivacao: 8,
+      ansiedade: completedSession.initial_state === 'Hipervigilância' ? 8 : 4,
+      recuperacao: completedSession.initial_state === 'Fadiga' ? 4 : 8,
+      comoEstouHoje: `Sessão Concluída: ${completedSession.recommended_activation}. Estado inicial: ${completedSession.initial_state}. Feedback final: ${completedSession.final_state}. Duração: ${completedSession.duration}s.`
+    };
+
+    setJournals(prev => [newJournal, ...prev]);
+    
+    setSessionHistory(prev => [completedSession, ...prev]);
+
+    // Also add to Protocols list
+    const newProtocol = {
+      id: `p-u-${Date.now()}`,
+      protocoloTipo: completedSession.recommended_activation as any,
+      data: new Date().toISOString(),
+      duracaoMinutos: Math.ceil(completedSession.duration / 60),
+      focoAntes: 5,
+      focoDepois: 9,
+      impactoEmocional: completedSession.final_state
+    };
+    
+    setProtocols(prev => [newProtocol, ...prev]);
+
+    setShowSessionFeedback(false);
+    setShowSessionModal(false);
+    setCurrentSession(null);
+    setSessionFeedbackInput('');
+    alert('Ativação registrada com sucesso no ecossistema O.N.D.A.!');
+  };
 
   return (
     <div className="min-h-screen bg-[#030712] text-[#f3f4f6]" id="app-root">
@@ -590,30 +1056,32 @@ export default function App() {
           </div>
         </div>
 
-        {/* PROFILE SIMULATOR SWITCHER */}
-        <div className="flex items-center gap-2 bg-slate-900/90 p-1 rounded-xl border border-white/5" id="user-role-switcher">
-          <button 
-            id="role-switch-athlete"
-            onClick={() => { setCurrentRole('atleta'); setActiveTab('dashboard'); }} 
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${currentRole === 'atleta' ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/20' : 'text-slate-400 hover:text-white'}`}
-          >
-            Atleta (Medina)
-          </button>
-          <button 
-            id="role-switch-coach"
-            onClick={() => { setCurrentRole('coach'); setActiveTab('coach-suite'); }} 
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${currentRole === 'coach' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
-          >
-            Coach O.N.D.A.
-          </button>
-          <button 
-            id="role-switch-admin"
-            onClick={() => { setCurrentRole('admin'); setActiveTab('admin-suite'); }} 
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${currentRole === 'admin' ? 'bg-blue-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
-          >
-            Diretoria Master
-          </button>
-        </div>
+        {/* PROFILE SIMULATOR SWITCHER - ONLY FOR GUESTS / SIMULATIONS */}
+        {(currentUser && (currentUser.email === 'guest@guigui.com' || currentUser.id.includes('simulated') || !supabaseStatus?.active)) && (
+          <div className="flex items-center gap-2 bg-slate-900/90 p-1 rounded-xl border border-white/5" id="user-role-switcher">
+            <button 
+              id="role-switch-athlete"
+              onClick={() => { setCurrentRole('atleta'); setActiveTab('dashboard'); }} 
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${currentRole === 'atleta' ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/20' : 'text-slate-400 hover:text-white'}`}
+            >
+              Atleta (Guigui)
+            </button>
+            <button 
+              id="role-switch-coach"
+              onClick={() => { setCurrentRole('coach'); setActiveTab('coach-suite'); }} 
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${currentRole === 'coach' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
+            >
+              Coach O.N.D.A.
+            </button>
+            <button 
+              id="role-switch-admin"
+              onClick={() => { setCurrentRole('admin'); setActiveTab('admin-suite'); }} 
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${currentRole === 'admin' ? 'bg-blue-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
+            >
+              Diretoria Master
+            </button>
+          </div>
+        )}
 
         {/* STATUS STICKER */}
         <div className="flex items-center gap-4 text-xs font-mono">
@@ -622,7 +1090,13 @@ export default function App() {
             <span>NÚCLEO ATIVO UTC-3</span>
           </div>
           <div className="text-slate-400 hidden xl:block">
-            Piloto: <strong className="text-slate-200">Gabriel Medina</strong>
+            {currentRole === 'atleta' ? (
+              <>Atleta: <strong className="text-slate-200">{athlete?.nome || 'Wiggolly Dantas'}</strong></>
+            ) : currentRole === 'coach' ? (
+              <>Mentor: <strong className="text-indigo-400">{currentUser?.nome || 'Frederico Camargo'}</strong> {selectedAthleteId && <span className="text-slate-500 font-sans ml-1 text-[11px]">(Atleta: <strong className="text-slate-300">{athlete?.nome}</strong>)</span>}</>
+            ) : (
+              <>Diretor: <strong className="text-blue-400">{currentUser?.nome || 'Frederico Camargo'}</strong></>
+            )}
           </div>
         </div>
       </header>
@@ -639,122 +1113,167 @@ export default function App() {
           </div>
 
           <nav className="flex flex-col gap-1 text-sm text-slate-300">
-            {/* GENERAL APP FLOW MODULE BASICS */}
-            <div className="text-[10px] text-slate-500 font-mono tracking-wider px-3 mb-1 uppercase">Módulos do Atleta</div>
+            {/* INÍCIO: SUÍTE SENSÍVEL AO PAPEL */}
+            {currentRole === 'coach' && (
+              <>
+                <div className="text-[10px] text-indigo-400 font-mono tracking-wider px-3 mb-1 uppercase font-bold flex items-center gap-1.5 animate-fade-in">
+                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
+                  <span>Área do Mentor</span>
+                </div>
+                <button 
+                  id="tab-btn-coach-suite"
+                  onClick={() => { setActiveTab('coach-suite'); }} 
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'coach-suite' ? 'bg-indigo-500/10 text-indigo-400 border-l-2 border-indigo-400 font-bold' : 'hover:bg-white/5'}`}
+                >
+                  <Users className="w-4 h-4" />
+                  <span>Gerenciar Atletas</span>
+                </button>
+                <button 
+                  id="tab-btn-coach-select-athlete"
+                  onClick={() => { setShowCoachEntranceSelector(true); }} 
+                  className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left mb-3 cursor-pointer text-slate-300 hover:bg-white/5"
+                >
+                  <RefreshCw className="w-4 h-4 text-cyan-400" />
+                  <span>Sintonizar Atleta</span>
+                </button>
+              </>
+            )}
+
+            {currentRole === 'admin' && (
+              <>
+                <div className="text-[10px] text-blue-400 font-mono tracking-wider px-3 mb-1 uppercase font-bold flex items-center gap-1.5 animate-fade-in">
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-450 animate-pulse" />
+                  <span>SaaS Master</span>
+                </div>
+                <button 
+                  id="tab-btn-admin-suite"
+                  onClick={() => { setActiveTab('admin-suite'); }} 
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'admin-suite' ? 'bg-blue-500/10 text-blue-400 border-l-2 border-blue-500 font-bold' : 'hover:bg-white/5'}`}
+                >
+                  <Database className="w-4 h-4" />
+                  <span>Painel Administrativo</span>
+                </button>
+                <button 
+                  id="tab-btn-coach-suite"
+                  onClick={() => { setActiveTab('coach-suite'); }} 
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left mb-3 cursor-pointer ${activeTab === 'coach-suite' ? 'bg-indigo-500/10 text-indigo-455 border-l-2 border-indigo-500 font-bold' : 'hover:bg-white/5'}`}
+                >
+                  <Users className="w-4 h-4" />
+                  <span>Painel do Mentor</span>
+                </button>
+              </>
+            )}
+
+            {/* SEÇÃO: COCKPIT DO ATLETA DE ELITE o.n.d.a */}
+            <div className="border-t border-white/5 my-2" />
+            <div className="text-[10px] text-slate-500 font-mono tracking-wider px-3 mb-1 uppercase flex flex-col gap-1">
+              <span>{currentRole === 'coach' ? 'Auditoria Somática' : 'Módulos do Atleta'}</span>
+              {currentRole === 'coach' && athlete?.nome && (
+                <span className="text-[9px] text-emerald-400 animate-pulse normal-case font-sans font-medium">Sintonizado: {athlete.nome}</span>
+              )}
+            </div>
             
             <button 
               id="tab-btn-dashboard"
               onClick={() => setActiveTab('dashboard')} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'dashboard' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'dashboard' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'} ${isAthleteTabBlocked ? 'opacity-30' : ''}`}
             >
               <Home className="w-4 h-4" />
-              <span>Painel Geral</span>
+              <span>Dashboard</span>
+              {isAthleteTabBlocked && <Lock className="w-2.5 h-2.5 ml-auto text-slate-500" />}
             </button>
 
             <button 
               id="tab-btn-perfil"
               onClick={() => setActiveTab('perfil')} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'perfil' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'perfil' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'} ${isAthleteTabBlocked ? 'opacity-30' : ''}`}
             >
               <User className="w-4 h-4" />
               <span>Perfil do Atleta</span>
+              {isAthleteTabBlocked && <Lock className="w-2.5 h-2.5 ml-auto text-slate-500" />}
             </button>
 
             <button 
               id="tab-btn-diagnostico"
               onClick={() => setActiveTab('diagnostico')} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'diagnostico' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'diagnostico' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'} ${isAthleteTabBlocked ? 'opacity-30' : ''}`}
             >
               <Sliders className="w-4 h-4" />
-              <span>Diagnóstico ONDA</span>
+              <span>Diagnóstico O.N.D.A.</span>
+              {isAthleteTabBlocked && <Lock className="w-2.5 h-2.5 ml-auto text-slate-500" />}
             </button>
 
             <button 
               id="tab-btn-diario"
               onClick={() => setActiveTab('diario')} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'diario' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'diario' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'} ${isAthleteTabBlocked ? 'opacity-30' : ''}`}
             >
               <FileText className="w-4 h-4" />
-              <span>Diário Emocional</span>
+              <span>Diário de Bordo</span>
+              {isAthleteTabBlocked && <Lock className="w-2.5 h-2.5 ml-auto text-slate-500" />}
             </button>
 
             <button 
               id="tab-btn-protocolos"
               onClick={() => setActiveTab('protocolos')} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'protocolos' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'protocolos' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'} ${isAthleteTabBlocked ? 'opacity-30' : ''}`}
             >
               <Brain className="w-4 h-4" />
-              <span>Neuro-Protocolos</span>
+              <span>Ativações</span>
+              {isAthleteTabBlocked && <Lock className="w-2.5 h-2.5 ml-auto text-slate-500" />}
             </button>
 
             <button 
               id="tab-btn-temporada"
               onClick={() => setActiveTab('temporada')} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'temporada' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'temporada' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'} ${isAthleteTabBlocked ? 'opacity-30' : ''}`}
             >
               <Calendar className="w-4 h-4" />
-              <span>Calendário & CS</span>
+              <span>Calendário & Competições</span>
+              {isAthleteTabBlocked && <Lock className="w-2.5 h-2.5 ml-auto text-slate-500" />}
             </button>
 
             <button 
               id="tab-btn-posevento"
               onClick={() => setActiveTab('posevento')} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'posevento' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'posevento' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'} ${isAthleteTabBlocked ? 'opacity-30' : ''}`}
             >
               <Award className="w-4 h-4" />
-              <span>Relatório pós-bateria</span>
+              <span>Fechamento da Performance</span>
+              {isAthleteTabBlocked && <Lock className="w-2.5 h-2.5 ml-auto text-slate-505" />}
             </button>
 
             <button 
               id="tab-btn-biblioteca"
               onClick={() => setActiveTab('biblioteca')} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'biblioteca' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'biblioteca' ? 'bg-blue-500/10 text-cyan-400 border-l-2 border-cyan-400 font-bold' : 'hover:bg-white/5'} ${isAthleteTabBlocked ? 'opacity-30' : ''}`}
             >
               <BookOpen className="w-4 h-4" />
-              <span>Central ONDA</span>
+              <span>Biblioteca O.N.D.A.</span>
+              {isAthleteTabBlocked && <Lock className="w-2.5 h-2.5 ml-auto text-slate-500" />}
             </button>
 
             <button 
               id="tab-btn-ajuda-ai"
               onClick={() => setActiveTab('onda-ai')} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'onda-ai' ? 'relative bg-gradient-to-r from-cyan-950 to-blue-950 border border-cyan-500/20 text-cyan-300 font-semibold' : 'hover:bg-white/5'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left cursor-pointer ${activeTab === 'onda-ai' ? 'relative bg-gradient-to-r from-cyan-950 to-blue-950 border border-cyan-500/20 text-cyan-300 font-semibold' : 'hover:bg-white/5'} ${isAthleteTabBlocked ? 'opacity-30' : ''}`}
             >
               <Sparkles className="w-4 h-4 text-cyan-400 animate-pulse" />
-              <span>Assistente AI</span>
+              <span>Coach O.N.D.A.</span>
               <span className="absolute right-2 text-[8px] bg-cyan-400 text-slate-900 font-mono font-bold px-1 rounded">PRO</span>
+              {isAthleteTabBlocked && <Lock className="w-2.5 h-2.5 ml-auto text-slate-500" />}
             </button>
 
             <div className="border-t border-white/5 my-3" />
-            <div className="text-[10px] text-slate-500 font-mono tracking-wider px-3 mb-1 uppercase">Suítes O.N.D.A.</div>
-
-            {/* COACH SPECIAL ACCESS MODAL LABS */}
-            <button 
-              id="tab-btn-coach-suite"
-              onClick={() => { setCurrentRole('coach'); setActiveTab('coach-suite'); }} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'coach-suite' ? 'bg-indigo-500/10 text-indigo-400 border-l-2 border-indigo-500 font-bold' : 'hover:bg-white/5'} ${currentRole !== 'coach' && currentRole !== 'admin' ? 'opacity-40 hover:opacity-100' : ''}`}
-            >
-              <Users className="w-4 h-4" />
-              <span>Painel do Mentor</span>
-              {currentRole === 'atleta' && <Lock className="w-3 h-3 ml-auto text-slate-500" />}
-            </button>
-
-            <button 
-              id="tab-btn-admin-suite"
-              onClick={() => { setCurrentRole('admin'); setActiveTab('admin-suite'); }} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'admin-suite' ? 'bg-blue-500/10 text-blue-400 border-l-2 border-blue-500 font-bold' : 'hover:bg-white/5'} ${currentRole !== 'admin' ? 'opacity-40 hover:opacity-100' : ''}`}
-            >
-              <Database className="w-4 h-4" />
-              <span>Diretoria Executiva</span>
-              {currentRole !== 'admin' && <Lock className="w-3 h-3 ml-auto text-slate-500" />}
-            </button>
+            <div className="text-[10px] text-slate-500 font-mono tracking-wider px-3 mb-1 uppercase">Saber Mais</div>
 
             <button 
               id="tab-btn-blueprint"
               onClick={() => setActiveTab('blueprint')} 
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left ${activeTab === 'blueprint' ? 'bg-zinc-800 text-amber-400 border-l-2 border-amber-400 font-bold' : 'hover:bg-white/5'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-left cursor-pointer ${activeTab === 'blueprint' ? 'bg-zinc-800 text-amber-450 border-l-2 border-amber-400 font-bold' : 'hover:bg-white/5'}`}
             >
               <Layers className="w-4 h-4 text-amber-400" />
-              <span>Arquitetura & Pitch</span>
+              <span>Arquitetura & Documentação</span>
               <span className="ml-auto text-[8px] bg-amber-500/20 text-amber-300 px-1 rounded uppercase tracking-wider">DOCS</span>
             </button>
 
@@ -798,215 +1317,267 @@ export default function App() {
 
             {!loading && (
               <>
-                {/* ========================================================
-                    TAB: DASHBOARD
-                    ======================================================== */}
-                {activeTab === 'dashboard' && (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6" id="dashboard-container">
-                    
-                    {/* Welcome Banner */}
-                    <div className="lg:col-span-12 bg-gradient-to-r from-[#071329] to-[#040914] p-6 rounded-2xl border border-white/5 flex flex-wrap items-center justify-between gap-6" id="dashboard-hero">
-                      <div className="space-y-1">
-                        <div className="text-xs font-mono text-cyan-400 uppercase tracking-widest font-semibold flex items-center gap-1">
-                          <Sparkles className="w-3.5 h-3.5 animate-pulse" /> CAMPANHA RE-ENTRY CT 2026/2027
-                        </div>
-                        <h2 className="text-2xl font-bold font-sans text-white">
-                          Foco Ativo, {athlete ? athlete.nome.split(' ')[0] : 'Gabriel'}
-                        </h2>
-                        <p className="text-sm text-slate-400 max-w-xl">
-                          Sua energia regeneradora está em nível estável. Última calibragem física em Sydney provou que sua integridade motora está intacta.
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-4 bg-slate-900/60 p-3 rounded-xl border border-white/5">
-                        <div className="text-right">
-                          <div className="text-[10px] text-slate-400 font-mono uppercase">ESTABILIDADE INTEGRAL</div>
-                          <div className="text-lg font-bold text-white font-mono">{(overallPerformance * 10).toFixed(0)}%</div>
-                        </div>
-                        <div className="relative w-12 h-12 flex items-center justify-center">
-                          <svg className="absolute inset-0 w-full h-full transform -rotate-90">
-                            <circle cx="24" cy="24" r="20" fill="transparent" stroke="rgba(255,255,255,0.05)" strokeWidth="4" />
-                            <circle cx="24" cy="24" r="20" fill="transparent" stroke="#06b6d4" strokeWidth="4" 
-                              strokeDasharray={`${2 * Math.PI * 20}`} 
-                              strokeDashoffset={`${2 * Math.PI * 20 * (1 - overallPerformance / 10)}`} 
-                            />
-                          </svg>
-                          <Activity className="w-5 h-5 text-cyan-400" />
-                        </div>
-                      </div>
+                {isAthleteTabBlocked ? (
+                  <div className="flex flex-col items-center justify-center p-12 text-center bg-[#090f1d] rounded-2xl border border-white/5 space-y-6 max-w-2xl mx-auto my-12 animate-fade-in" id="blocked-cockpit-panel">
+                    <div className="w-16 h-16 rounded-full bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center animate-pulse">
+                      <Lock className="w-8 h-8 text-indigo-400" />
                     </div>
-
-                    {/* Módulos 7, 12, 11: Core Performance Whoop-style Dials */}
-                    <div className="lg:col-span-8 space-y-6">
-                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5" id="metricas-whoop-cards">
-                        <div className="flex items-center justify-between mb-6">
-                          <h3 className="text-md font-bold text-white flex items-center gap-2">
-                            <TrendingUp className="w-5 h-5 text-cyan-400" /> BIOMETRIA DE PERFORMANCE MENTAL
-                          </h3>
-                          <span className="text-xs text-slate-500 font-mono">Atualizado hoje via Smart Check-In</span>
-                        </div>
-
-                        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
-                          {[
-                            { name: 'Flow', val: defaultScores.flow, col: 'stroke-cyan-400', txt: 'text-cyan-400', desc: 'Conexão corporal' },
-                            { name: 'Presença', val: defaultScores.presenca, col: 'stroke-teal-400', txt: 'text-teal-400', desc: 'Foco no agora' },
-                            { name: 'Recuperação', val: defaultScores.recuperacao, col: 'stroke-emerald-400', txt: 'text-emerald-400', desc: 'Descanso neural' },
-                            { name: 'Confiança', val: defaultScores.autoconfianca, col: 'stroke-amber-400', txt: 'text-amber-400', desc: 'Autoconfiança' },
-                            { name: 'Controle Pressão', val: defaultScores.pressao, col: 'stroke-purple-400', txt: 'text-purple-400', desc: 'Estresse adapt.' }
-                          ].map((dial, i) => (
-                            <div key={i} className="bg-slate-950/50 p-4 rounded-xl border border-white/5 flex flex-col items-center text-center">
-                              <span className="text-xs font-semibold text-slate-400">{dial.name}</span>
-                              
-                              <div className="relative w-20 h-20 my-3 flex items-center justify-center">
-                                <svg className="absolute inset-0 w-full h-full transform -rotate-90">
-                                  <circle cx="40" cy="40" r="32" fill="transparent" stroke="rgba(255,255,255,0.03)" strokeWidth="6" />
-                                  <circle cx="40" cy="40" r="32" fill="transparent" strokeWidth="6" className={dial.col}
-                                    strokeDasharray={`${2 * Math.PI * 32}`} 
-                                    strokeDashoffset={`${2 * Math.PI * 32 * (1 - dial.val / 10)}`}
-                                    strokeLinecap="round"
-                                  />
-                                </svg>
-                                <span className={`text-lg font-bold font-mono ${dial.txt}`}>{dial.val.toFixed(1)}</span>
-                              </div>
-
-                              <span className="text-[10px] text-slate-500 leading-tight">{dial.desc}</span>
-                            </div>
-                          ))}
-                        </div>
-
-                        {/* Module 12 Custom SVG Charts and Data Correlations */}
-                        <div className="mt-8 pt-6 border-t border-white/5 space-y-4">
-                          <div>
-                            <div className="text-xs text-slate-400 font-mono tracking-wider">MATRIZ DE CORRELAÇÃO DE BATERIAS</div>
-                            <p className="text-[11px] text-slate-500 mt-0.5">Sabor de impacto: Desempenho e foco correlacionados com dados ambientais passados.</p>
-                          </div>
-                          
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div className="bg-slate-950 p-4 rounded-xl border border-white/5">
-                              <div className="flex justify-between text-xs text-slate-300 font-mono mb-2">
-                                <span>Índice de Flow Diário (Histórico 5 dias)</span>
-                                <span className="text-cyan-400">Pico 92%</span>
-                              </div>
-                              <div className="h-20 w-full flex items-end gap-1 px-1">
-                                {journals.slice().reverse().map((j, i) => (
-                                  <div key={i} className="flex-1 flex flex-col items-center gap-1">
-                                    <div className="w-full bg-gradient-to-t from-cyan-950 to-cyan-400 rounded-t" style={{ height: `${j.presenca * 10}%` }}></div>
-                                    <span className="text-[8px] font-mono text-slate-500">{j.data.substring(5)}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="bg-slate-950 p-4 rounded-xl border border-white/5 space-y-2">
-                              <div className="text-xs font-semibold text-slate-300 flex items-center justify-between">
-                                  <span>Correlação Emocional</span>
-                                  <span className="text-xs text-indigo-400 font-mono">Teahupo\'o Risk</span>
-                              </div>
-                              <div className="text-xs text-slate-400 leading-relaxed space-y-1.5">
-                                <div className="flex justify-between text-[11px]">
-                                  <span>Tensão muscular pré-bateria:</span>
-                                  <span className="text-rose-400">Forte nos treinos</span>
-                                </div>
-                                <div className="flex justify-between text-[11px]">
-                                  <span>Tempo de Recuperação ativo ONDA:</span>
-                                  <span className="text-cyan-400 font-mono">16.4 horas pós-foco</span>
-                                </div>
-                                <div className="flex justify-between text-[11px]">
-                                  <span>Taxa de Presença sob mar de vento:</span>
-                                  <span className="text-teal-400">82% ativa</span>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* AI Instant Diagnostic Alert (Inside Module 6) */}
-                      <div className="bg-slate-900/40 p-4 rounded-xl border border-dashed border-cyan-500/20 flex gap-4 items-start">
-                        <Sparkles className="w-8 h-8 text-cyan-400 shrink-0" />
-                        <div>
-                          <div className="text-xs font-mono font-bold text-cyan-300 uppercase">INSIGHT DA INTELIGÊNCIA EM TEMPO REAL:</div>
-                          <p className="text-slate-300 text-xs leading-relaxed mt-1">
-                            {aiAnalysis ? aiAnalysis.riscoDetectado : "Sua biomarca de confiança sofreu declínio marginal reativo na etapa Gold Coast devido ao excesso de simulações com mar flat. O uso do Protocolo de Flow aumentou o seu foco em 15% na praia do Sydney Pro."}
-                          </p>
-                          <div className="mt-2 text-[10px] text-slate-400">
-                            Protocolo Sugerido: <strong className="text-amber-400 text-xs px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">{aiAnalysis ? aiAnalysis.protocoloSugerido : "RESET"}</strong>
-                          </div>
-                        </div>
-                      </div>
+                    <div className="space-y-2">
+                      <h3 className="text-lg font-bold text-white uppercase tracking-wider">Sintonização do Cockpit Requerida</h3>
+                      <p className="text-xs text-slate-400 leading-relaxed text-center">
+                        Sua sessão de <strong>Mentor O.N.D.A.</strong> está ativa, mas no momento não há nenhum atleta de elite sintonizado neste Painel de Performance.
+                      </p>
                     </div>
-
-                    {/* Right sidebar info: Today's check-in / Fast action */}
-                    <div className="lg:col-span-4 space-y-6">
-                      
-                      {/* Interactive module 11: Quick Check-in Interface */}
-                      <div className="bg-gradient-to-br from-indigo-950/30 to-slate-900 border border-white/5 p-5 rounded-2xl">
-                        <div className="flex items-center gap-2 text-indigo-400 text-xs font-mono mb-4">
-                          <Clock className="w-4 h-4 animate-pulse" />
-                          <span>CHECK-IN INTELIGENTE RÁPIDO</span>
-                        </div>
-                        <h4 className="text-sm font-bold text-white mb-2">Completou sua meditação tática matinal?</h4>
-                        <p className="text-xs text-slate-400 mb-4 leading-relaxed">Deixe o cérebro registrar os batimentos cardíacos simulados na areia.</p>
-                        
-                        <div className="flex flex-col gap-2">
-                          <button 
-                            id="check-in-btn-yes"
-                            onClick={() => {
-                              alert('Ótimo! Sua prontidão cognitiva diária aumentou. Presença calibrada para 9.5.');
-                              setScores(prev => prev ? { ...prev, presenca: Math.min(10, prev.presenca + 0.4) } : null);
-                            }} 
-                            className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl py-2 text-xs transition"
-                          >
-                            Sim, estou focado no agora
-                          </button>
-                          <button 
-                            id="check-in-btn-no"
-                            onClick={() => {
-                              alert('Inicie o Protocolo RESET para quebrar o ciclo de cortisol e tédio.');
-                              setActiveTab('protocolos');
-                              launchProtocol('RESET');
-                            }}
-                            className="w-full bg-white/5 hover:bg-white/10 text-slate-300 rounded-xl py-2 text-xs transition"
-                          >
-                            Quero calibrar com Protocolo RESET (8 min)
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Upcoming Tour Events overview */}
-                      <div className="bg-slate-900/80 p-5 rounded-2xl border border-white/5">
-                        <div className="flex justify-between items-center mb-4">
-                          <h4 className="text-xs font-bold font-mono text-slate-400 uppercase tracking-wider">PRÓXIMAS BATERIAS / TREINOS</h4>
-                          <button onClick={() => setActiveTab('temporada')} className="text-xs text-cyan-400 hover:underline">Ver todos</button>
-                        </div>
-                        <div className="space-y-3">
-                          {events.filter(e => e.status === 'agendado').slice(0,3).map((e, index) => (
-                            <div key={index} className="p-3 bg-slate-950 rounded-lg border border-white/5 hover:border-cyan-500/20 transition">
-                              <div className="text-[10px] uppercase font-mono font-semibold" style={{ color: e.tipo === 'campeonato' ? '#f43f5e' : '#38bdf8' }}>
-                                {e.tipo === 'campeonato' ? 'Campeonato Crítico' : 'Sessão Técnica'}
-                              </div>
-                              <div className="text-xs font-bold text-white mt-1">{e.titulo}</div>
-                              <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-1">
-                                <Compass className="w-3 h-3" /> {e.localizacao} | {e.dataInicio}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Sponsors / Sponsors overview */}
-                      <div className="p-4 bg-slate-950 rounded-xl border border-white/5 text-center">
-                        <span className="text-[10px] text-slate-400 font-mono tracking-widest block uppercase">Patrocínios Integrados</span>
-                        <div className="flex flex-wrap justify-center items-center gap-4 mt-2 opacity-50 hover:opacity-100 transition">
-                          {athlete?.patrocinadores.map((p, i) => (
-                            <span key={i} className="text-xs font-mono tracking-tighter text-white font-bold px-2 py-0.5 border border-white/10 bg-slate-900 rounded">{p}</span>
-                          )) || <span className="text-slate-500 text-xs">Red Bull, Volcom, Oakley, G-Shock</span>}
-                        </div>
-                      </div>
-
+                    <div className="p-4 bg-slate-950 rounded-xl border border-white/5 w-full text-xs text-slate-400 flex flex-col gap-2.5 text-left font-sans">
+                      <span className="font-bold text-indigo-300 block">Como sintonizar o atleta de elite:</span>
+                      <p>1. Acesse a aba <strong className="text-white">"Painel do Mentor"</strong> no menu lateral.</p>
+                      <p>2. Localize o respectivo atleta de alto rendimento sob sua tutela.</p>
+                      <p>3. Clique em <strong className="text-indigo-400">"Sintonizar Cockpit"</strong> para carregar todas as biometrias, diários emocionais e prontuários do atleta.</p>
                     </div>
+                    <button
+                      onClick={() => setActiveTab('coach-suite')}
+                      className="bg-indigo-650 hover:bg-indigo-650/90 active:scale-[0.98] text-white font-bold px-6 py-3 rounded-xl text-xs transition cursor-pointer font-sans uppercase tracking-wider block w-full sm:w-auto"
+                    >
+                      Abrir Painel do Mentor
+                    </button>
                   </div>
-                )}
+                ) : (
+                  <>
+                    {/* ========================================================
+                        TAB: DASHBOARD
+                        ======================================================== */}
+                    {activeTab === 'dashboard' && (
+                      <div className="space-y-6" id="dashboard-container">
+                        {(() => {
+                          const lastSession = sessionHistory[0];
+                          
+                          // Metricas
+                          const totalSessions = sessionHistory.length;
+                          const avgDuration = totalSessions > 0 ? (sessionHistory.reduce((acc, curr) => acc + (curr.duration || 0), 0) / totalSessions / 60).toFixed(1) : 0;
+                          
+                          // Chart Data - Frequencia de Ativacoes
+                          const activationsCount = sessionHistory.reduce((acc, curr) => {
+                            acc[curr.activation_executed] = (acc[curr.activation_executed] || 0) + 1;
+                            return acc;
+                          }, {} as Record<string, number>);
+                          const chartDataActivations = Object.keys(activationsCount).map(k => ({ name: k, value: activationsCount[k] }));
+
+                          // Chart Data - Distribuição de Estados
+                          const statesCount = sessionHistory.reduce((acc, curr) => {
+                            acc[curr.initial_state] = (acc[curr.initial_state] || 0) + 1;
+                            return acc;
+                          }, {} as Record<string, number>);
+                          const chartDataStates = Object.keys(statesCount).map(k => ({ name: k, value: statesCount[k] }));
+
+                          // COLORS for pie chart
+                          const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6'];
+
+                          // Recomendações
+                          let recommendationMessage = "Você ainda não realizou sessões.";
+                          if (totalSessions > 0) {
+                            if (chartDataActivations.length > 0) {
+                              const topAct = [...chartDataActivations].sort((a,b) => b.value - a.value)[0];
+                              recommendationMessage = `A Ativação ${topAct.name} foi utilizada com maior frequência recentemente. Você está mantendo um padrão consistente de monitoramento.`;
+                            }
+                          }
+
+                          return (
+                            <>
+                              {/* Header & Check-in Rápido */}
+                              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                                <div className="lg:col-span-8 bg-gradient-to-r from-[#071329] to-[#040914] p-6 rounded-2xl border border-white/5 flex flex-col justify-between">
+                                  <div>
+                                    <h2 className="text-2xl font-bold font-sans text-white mb-2">
+                                      Painel Operacional O.N.D.A.
+                                    </h2>
+                                    <p className="text-sm text-slate-400 max-w-xl">
+                                      Acompanhe sua evolução e histórico de sessões. 
+                                      Seus dados recentes indicam: <span className="text-cyan-400">{recommendationMessage}</span>
+                                    </p>
+                                  </div>
+
+                                  {lastSession && (
+                                    <div className="mt-6 flex flex-wrap gap-4">
+                                      <div className="bg-slate-900/60 p-4 rounded-xl border border-white/5 flex-1 min-w-[200px]">
+                                        <div className="text-[10px] text-slate-400 font-mono uppercase mb-1">Último Estado</div>
+                                        <div className="text-lg font-bold text-white">{lastSession.initial_state}</div>
+                                      </div>
+                                      <div className="bg-slate-900/60 p-4 rounded-xl border border-white/5 flex-1 min-w-[200px]">
+                                        <div className="text-[10px] text-slate-400 font-mono uppercase mb-1">Última Ativação</div>
+                                        <div className="text-lg font-bold text-cyan-400">{lastSession.activation_executed}</div>
+                                      </div>
+                                      <div className="bg-slate-900/60 p-4 rounded-xl border border-white/5 flex-1 min-w-[200px]">
+                                        <div className="text-[10px] text-slate-400 font-mono uppercase mb-1">Data/Hora</div>
+                                        <div className="text-lg font-bold text-white">{new Date(lastSession.ended_at).toLocaleDateString()}</div>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="lg:col-span-4 bg-gradient-to-br from-cyan-950/30 to-slate-900 border border-white/5 p-6 rounded-2xl flex flex-col justify-center text-center">
+                                  <div className="flex justify-center mb-4">
+                                    <div className="p-3 bg-cyan-500/20 rounded-full">
+                                      <Clock className="w-6 h-6 text-cyan-400 animate-pulse" />
+                                    </div>
+                                  </div>
+                                  <h4 className="text-md font-bold text-white mb-2">Qual o seu estado atual?</h4>
+                                  <p className="text-xs text-slate-400 mb-6 leading-relaxed">Faça um check-in rápido para o Coach recomendar a intervenção ideal.</p>
+                                  <button 
+                                    onClick={() => setShowCheckinModal(true)} 
+                                    className="w-full bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl py-3 text-xs transition cursor-pointer"
+                                  >
+                                    Iniciar Check-in O.N.D.A.
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Indicadores de Evolução */}
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                <div className="bg-[#090f1d] p-4 rounded-xl border border-white/5 text-center">
+                                  <div className="text-[10px] font-mono text-slate-500 uppercase tracking-widest mb-1">Total de Sessões</div>
+                                  <div className="text-3xl font-bold text-white font-mono">{totalSessions}</div>
+                                </div>
+                                <div className="bg-[#090f1d] p-4 rounded-xl border border-white/5 text-center">
+                                  <div className="text-[10px] font-mono text-slate-500 uppercase tracking-widest mb-1">Tempo Médio</div>
+                                  <div className="text-3xl font-bold text-cyan-400 font-mono">{avgDuration} <span className="text-sm">min</span></div>
+                                </div>
+                                <div className="bg-[#090f1d] p-4 rounded-xl border border-white/5 text-center">
+                                  <div className="text-[10px] font-mono text-slate-500 uppercase tracking-widest mb-1">Taxa de Conclusão</div>
+                                  <div className="text-3xl font-bold text-emerald-400 font-mono">100<span className="text-sm">%</span></div>
+                                </div>
+                                <div className="bg-[#090f1d] p-4 rounded-xl border border-white/5 text-center">
+                                  <div className="text-[10px] font-mono text-slate-500 uppercase tracking-widest mb-1">Sequência Atual</div>
+                                  <div className="text-3xl font-bold text-amber-400 font-mono">3 <span className="text-sm">dias</span></div>
+                                </div>
+                              </div>
+
+                              {/* Visualizações Gráficas */}
+                              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5">
+                                  <h3 className="text-sm font-bold text-white mb-6 uppercase font-mono">Frequência das Ativações</h3>
+                                  <div className="h-64 w-full">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                      <BarChart data={chartDataActivations} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
+                                        <XAxis dataKey="name" stroke="#64748b" fontSize={10} tickLine={false} axisLine={false} />
+                                        <YAxis stroke="#64748b" fontSize={10} tickLine={false} axisLine={false} />
+                                        <RechartsTooltip 
+                                          contentStyle={{ backgroundColor: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}
+                                          itemStyle={{ color: '#fff', fontSize: '12px' }}
+                                        />
+                                        <Bar dataKey="value" fill="#06b6d4" radius={[4, 4, 0, 0]} barSize={40} />
+                                      </BarChart>
+                                    </ResponsiveContainer>
+                                  </div>
+                                </div>
+
+                                <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5">
+                                  <h3 className="text-sm font-bold text-white mb-6 uppercase font-mono">Distribuição dos Estados</h3>
+                                  <div className="h-64 w-full flex flex-col sm:flex-row items-center">
+                                    <div className="flex-1 w-full h-full min-h-[200px]">
+                                      <ResponsiveContainer width="100%" height="100%">
+                                        <PieChart>
+                                          <Pie
+                                            data={chartDataStates}
+                                            cx="50%"
+                                            cy="50%"
+                                            innerRadius={50}
+                                            outerRadius={70}
+                                            paddingAngle={5}
+                                            dataKey="value"
+                                            stroke="none"
+                                          >
+                                            {chartDataStates.map((entry, index) => (
+                                              <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                                            ))}
+                                          </Pie>
+                                          <RechartsTooltip 
+                                            contentStyle={{ backgroundColor: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}
+                                            itemStyle={{ color: '#fff', fontSize: '12px' }}
+                                          />
+                                        </PieChart>
+                                      </ResponsiveContainer>
+                                    </div>
+                                    <div className="w-full sm:w-auto mt-4 sm:mt-0 flex flex-col justify-center gap-3 pl-0 sm:pl-4">
+                                      {chartDataStates.map((entry, index) => (
+                                        <div key={index} className="flex items-center gap-2 text-xs text-slate-400">
+                                          <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: COLORS[index % COLORS.length] }}></div>
+                                          <span className="truncate max-w-[120px]" title={entry.name}>{entry.name}</span>
+                                          <span className="font-mono text-white ml-auto">{entry.value}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Histórico de Sessões */}
+                              <div className="bg-[#090f1d] rounded-2xl border border-white/5 overflow-hidden">
+                                <div className="p-6 border-b border-white/5 flex flex-wrap justify-between items-center gap-4">
+                                  <h3 className="text-sm font-bold text-white uppercase font-mono">Histórico de Sessões</h3>
+                                  <button onClick={() => {
+                                      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(sessionHistory));
+                                      const downloadAnchorNode = document.createElement('a');
+                                      downloadAnchorNode.setAttribute("href",     dataStr);
+                                      downloadAnchorNode.setAttribute("download", "historico_sessoes_onda.json");
+                                      document.body.appendChild(downloadAnchorNode);
+                                      downloadAnchorNode.click();
+                                      downloadAnchorNode.remove();
+                                    }}
+                                    className="text-xs bg-slate-900 border border-white/10 text-slate-300 px-4 py-2 rounded-lg hover:bg-slate-800 hover:text-white transition cursor-pointer flex items-center gap-2"
+                                  >
+                                    <Database className="w-3.5 h-3.5" /> Exportar Dados
+                                  </button>
+                                </div>
+                                <div className="overflow-x-auto">
+                                  <table className="w-full text-left border-collapse min-w-[600px]">
+                                    <thead>
+                                      <tr className="bg-slate-900/50">
+                                        <th className="p-4 text-[10px] font-mono text-slate-500 uppercase tracking-wider">Data</th>
+                                        <th className="p-4 text-[10px] font-mono text-slate-500 uppercase tracking-wider">Estado Inicial</th>
+                                        <th className="p-4 text-[10px] font-mono text-slate-500 uppercase tracking-wider">Ativação Realizada</th>
+                                        <th className="p-4 text-[10px] font-mono text-slate-500 uppercase tracking-wider">Duração</th>
+                                        <th className="p-4 text-[10px] font-mono text-slate-500 uppercase tracking-wider">Feedback Final</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-white/5">
+                                      {sessionHistory.map((sess, idx) => (
+                                        <tr key={idx} className="hover:bg-white/[0.02] transition">
+                                          <td className="p-4 text-xs text-slate-300 font-mono whitespace-nowrap">
+                                            {new Date(sess.started_at).toLocaleString()}
+                                          </td>
+                                          <td className="p-4 text-xs font-semibold text-white whitespace-nowrap">
+                                            {sess.initial_state}
+                                          </td>
+                                          <td className="p-4 text-xs whitespace-nowrap">
+                                            <span className="bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 px-2 py-1 rounded font-mono">
+                                              {sess.activation_executed}
+                                            </span>
+                                          </td>
+                                          <td className="p-4 text-xs text-slate-400 font-mono whitespace-nowrap">
+                                            {Math.floor(sess.duration / 60)}m {String(sess.duration % 60).padStart(2, '0')}s
+                                          </td>
+                                          <td className="p-4 text-xs text-emerald-400 italic">
+                                            "{sess.final_state}"
+                                          </td>
+                                        </tr>
+                                      ))}
+                                      {sessionHistory.length === 0 && (
+                                        <tr>
+                                          <td colSpan={5} className="p-8 text-center text-slate-500 text-sm">
+                                            Nenhuma sessão registrada.
+                                          </td>
+                                        </tr>
+                                      )}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    )}
 
 
                 {/* ========================================================
@@ -1161,46 +1732,88 @@ export default function App() {
                     {/* Diagnostic form left */}
                     <div className="lg:col-span-7 bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-6">
                       <div>
-                        <h3 className="text-md font-bold text-white">AVALIAÇÃO COGNITIVA ONDA</h3>
+                        <h3 className="text-md font-bold text-white flex items-center gap-2">
+                          <Activity className="w-5 h-5 text-cyan-400" /> DIAGNÓSTICO O.N.D.A.
+                        </h3>
                         <p className="text-xs text-slate-400">
-                          Sintonize as escalas de auto-percepção comportamental. Cada dimensão é ajustada por sliders de 0 a 10 e atualiza dinamicamente o Mapa Neuroemocional.
+                          Sintonize o mapa neuroemocional calibrado para Wiggolly Dantas. Avalie cada dimensão de 0 a 10 sob a tutela de Frederico Camargo.
                         </p>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-4">
+                      <div className="space-y-6">
                         {[
-                          { key: 'identidade', name: 'Identidade Competitiva', desc: 'Sua clareza de propósito e autodefinição nas baterias.' },
-                          { key: 'flow', name: 'Estado de Flow', desc: 'Fluidez psicomotora extrema e união com a prancha.' },
-                          { key: 'presenca', name: 'Foco de Presença', desc: 'Grau de atenção sustentada no instante presente.' },
-                          { key: 'pressao', name: 'Gerenciamento de Pressão', desc: 'Resiliência sob mar adverso e placar apertado.' },
-                          { key: 'recuperacao', name: 'Recuperação Emocional', desc: 'Velocidade de descompressão pós-erro ou notas de juiz.' },
-                          { key: 'autoconfianca', name: 'Autoconfiança Técnica', desc: 'Incorpore a convicção de executar a batida perfeita.' },
-                          { key: 'clareza', name: 'Clareza Mental', desc: 'Habilidade de leitura do swell e calmaria tática.' },
-                          { key: 'motivacao', name: 'Motivação de Conquista', desc: 'Anseio interno de retomada à elite mundial.' },
-                          { key: 'ecologia', name: 'Ecologia de Performance', desc: 'Qualidade do ecossistema familiar e técnico.' },
-                          { key: 'legado', name: 'Legado & Inspiração', desc: 'Visão integral sobre a evolução e contribuição pós-surf.' }
-                        ].map((dim, i) => (
-                          <div key={i} className="p-3 bg-slate-950 rounded-xl border border-white/5 space-y-2">
-                            <div className="flex justify-between items-center text-xs">
-                              <div>
-                                <span className="font-bold text-slate-200">{dim.name}</span>
-                                <span className="text-[10px] text-slate-500 block leading-tight mt-0.5">{dim.desc}</span>
-                              </div>
-                              <span className="text-cyan-400 font-mono font-bold text-sm bg-cyan-950/40 px-2 py-0.5 rounded border border-cyan-500/10">
-                                {Number(newDiagnosticRes[dim.key as keyof DiagnosticoScore]).toFixed(1)}
-                              </span>
+                          {
+                            pilar: 'PILAR 1 — REGULAÇÃO EMOCIONAL COMPETITIVA',
+                            foco: 'Corrigir a latência pós-erro ("não se remoer na água", neutralizar frustrações e ansiedade cortical).',
+                            dims: [
+                              { key: 'recuperacao', name: 'Recuperação Emocional (Latência pós-Erro)', desc: 'Velocidade de descompressão e reconexão imediata após falhas ou notas adversas.' },
+                              { key: 'clareza', name: 'Clareza Mental e Diálogo Interno', desc: 'Substituição da autocrítica desordenada por foco puramente pragmático na mecânica mar.' }
+                            ]
+                          },
+                          {
+                            pilar: 'PILAR 2 — ACESSO AO ESTADO DE FLOW',
+                            foco: 'Ativação consciente do transe competitivo: certeza absoluta, visão periférica expandida, calmaria extrema.',
+                            dims: [
+                              { key: 'flow', name: 'Acesso ao Flow', desc: 'Sensação de inevitabilidade e fluidez na leitura das séries, sem focar no relógio.' },
+                              { key: 'presenca', name: 'Foco de Presença', desc: 'Ancoragem corporal absoluta no instante imediato na rampa e rito pré-bateria.' }
+                            ]
+                          },
+                          {
+                            pilar: 'PILAR 3 — PERFORMANCE SOB PRESSÃO',
+                            foco: 'Blindar a mente contra impactos de contexto (julgamento, torcida, placard ou adversários de renome).',
+                            dims: [
+                              { key: 'pressao', name: 'Gerenciamento de Pressão e Contexto', desc: 'Resiliência sob mares inconsistentes, flat, prioridade alheia e expectativa externa.' },
+                              { key: 'autoconfianca', name: 'Autoconfiança Técnica e Decisão', desc: 'Incorpore a convicção de atacar a junção pesada sem recuo inconsciente do ombro.' }
+                            ]
+                          },
+                          {
+                            pilar: 'PILAR 4 — IDENTIDADE DO ATLETA',
+                            foco: 'O chamado profundo existencial, propósito maior (Fé/Dedicatória) e ressignificar o pós-carreira.',
+                            dims: [
+                              { key: 'identidade', name: 'Identidade Competitiva Segura', desc: 'Confiança profunda de que o nível de CT já existe e habita seu íntimo.' },
+                              { key: 'legado', name: 'Legado & Missão de Vida', desc: 'Força espiritual de correr por sua filha Alessa e sua avó Albertina, anulando o medo.' }
+                            ]
+                          },
+                          {
+                            pilar: 'PILAR 5 — ECOLOGIA DE PERFORMANCE',
+                            foco: 'Manter a coerência do "Ecossistema Competitivo" (sono, alimentação, conversas saudáveis e rituais).',
+                            dims: [
+                              { key: 'ecologia', name: 'Ecossistema de Performance', desc: 'Blindagem de círculo íntimo contra dispersões de bastidores ou ansiedade externa.' },
+                              { key: 'motivacao', name: 'Motivação de Retorno à Elite', desc: 'Anseio puro e persistência direcionada ao Challenger Series rumo ao corte final.' }
+                            ]
+                          }
+                        ].map((pilarGroup, pIdx) => (
+                          <div key={pIdx} className="p-4 bg-slate-900/40 rounded-xl border border-white/5 space-y-3">
+                            <div className="border-b border-white/5 pb-2">
+                              <span className="text-[11px] font-mono font-bold tracking-wider text-cyan-400 block">{pilarGroup.pilar}</span>
+                              <span className="text-[10px] text-slate-500 block leading-tight mt-0.5">{pilarGroup.foco}</span>
                             </div>
-                            <input 
-                              type="range" min="0" max="10" step="0.5"
-                              value={newDiagnosticRes[dim.key as keyof DiagnosticoScore]}
-                              onChange={(e) => {
-                                setNewDiagnosticRes({
-                                  ...newDiagnosticRes,
-                                  [dim.key]: Number(e.target.value)
-                                });
-                              }}
-                              className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-                            />
+                            <div className="space-y-3">
+                              {pilarGroup.dims.map((dim, i) => (
+                                <div key={i} className="p-3 bg-slate-950 rounded-xl border border-white/5 space-y-2">
+                                  <div className="flex justify-between items-center text-xs">
+                                    <div>
+                                      <span className="font-bold text-slate-200">{dim.name}</span>
+                                      <span className="text-[10px] text-slate-500 block leading-tight mt-0.5">{dim.desc}</span>
+                                    </div>
+                                    <span className="text-cyan-400 font-mono font-bold text-xs bg-cyan-950/40 px-2 py-0.5 rounded border border-cyan-500/10 shrink-0">
+                                      {Number(newDiagnosticRes[dim.key as keyof DiagnosticoScore]).toFixed(1)} / 10
+                                    </span>
+                                  </div>
+                                  <input 
+                                    type="range" min="0" max="10" step="0.5"
+                                    value={newDiagnosticRes[dim.key as keyof DiagnosticoScore]}
+                                    onChange={(e) => {
+                                      setNewDiagnosticRes({
+                                        ...newDiagnosticRes,
+                                        [dim.key]: Number(e.target.value)
+                                      });
+                                    }}
+                                    className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+                                  />
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -1208,9 +1821,9 @@ export default function App() {
                       <button 
                         id="save-diagnostic-btn"
                         onClick={handleSaveDiagnostic}
-                        className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:opacity-90 text-slate-950 font-bold font-sans py-3 rounded-xl text-xs transition"
+                        className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:opacity-90 text-slate-950 font-bold font-sans py-3 rounded-xl text-xs transition cursor-pointer"
                       >
-                        Recalcular Mapa e Salvar Resultados de Campo
+                        Recalcular Mapa de Calor e Salvar Resultados na Nuvem ONDA
                       </button>
                     </div>
 
@@ -1327,8 +1940,8 @@ export default function App() {
                     {/* Log diary sliders form */}
                     <div className="lg:col-span-8 bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-6">
                       <div>
-                        <h3 className="text-md font-bold text-white">LOGBOOK DIÁRIO COGNITIVO</h3>
-                        <p className="text-xs text-slate-400">Avalie os parâmetros do seu córtex pré-frontal hoje para que o O.N.D.A. AI preveja as tendências adaptativas.</p>
+                        <h3 className="text-md font-bold text-white">DIÁRIO DE BORDO EMOCIONAL</h3>
+                        <p className="text-xs text-slate-400">Avalie os parâmetros do seu córtex pré-frontal hoje para que o Coach O.N.D.A. preveja as tendências adaptativas.</p>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1445,185 +2058,92 @@ export default function App() {
                     TAB: NEURO-PROTOCOLOS (MÓDULO 5)
                     ======================================================== */}
                 {activeTab === 'protocolos' && (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-8" id="protocols-container">
+                  <div className="space-y-8" id="protocols-container">
                     
                     {/* List of active protocols list */}
-                    <div className="lg:col-span-4 space-y-4">
-                      <div className="p-4 bg-[#090f1d] rounded-xl border border-white/5">
-                        <h3 className="text-sm font-bold text-white mb-2">NEURO-PROTOCOLOS COGNITIVOS</h3>
-                        <p className="text-xs text-slate-400">Procedimentos estruturados para modelagem de estresse nas baterias.</p>
+                    <div className="space-y-4">
+                      <div className="p-4 bg-[#090f1d] rounded-xl border border-white/5 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                        <div>
+                          <h3 className="text-sm font-bold text-white mb-2">ATIVAÇÕES O.N.D.A.</h3>
+                          <p className="text-xs text-slate-400">Intervenções neurofisiológicas para modulação de estados e prontidão.</p>
+                        </div>
                       </div>
 
-                      {[
-                        { 
-                          id: 'FLOW', 
-                          title: 'PROTOCOLO FLOW', 
-                          col: 'from-cyan-950 to-blue-950 border-cyan-500/20 text-cyan-400', 
-                          desc: 'Sincronização e fluidez instintiva antes de entrar na água para baterias competitivas.',
-                          dur: '15 minutos (Visualização ativa + Respiração Gamma)'
-                        },
-                        { 
-                          id: 'PRESENCA', 
-                          title: 'PROTOCOLO PRESENÇA', 
-                          col: 'from-emerald-950 to-teal-950 border-emerald-500/20 text-emerald-400', 
-                          desc: 'Aterramento tátil e auditivo na areia para afastar projeções traumáticas de lesões anteriores.',
-                          dur: '10 minutos (Som estático de arrebentações + Ancoragem)'
-                        },
-                        { 
-                          id: 'RESET', 
-                          title: 'PROTOCOLO RESET', 
-                          col: 'from-rose-950 to-red-950 border-rose-500/20 text-rose-400', 
-                          desc: 'RESET respiratório ultra-rápido para desinflar picos bruscos de ansiedade na rampa ou palanque de juízes.',
-                          dur: '8 minutos (Descompressão celular tática)'
-                        }
-                      ].map((prot) => (
-                        <div 
-                          key={prot.id} 
-                          className={`p-5 rounded-2xl bg-gradient-to-r border transition-all ${prot.col} ${activeProtocol === prot.id ? 'ring-2 ring-cyan-400' : 'opacity-80 hover:opacity-100'}`}
-                        >
-                          <h4 className="text-md font-bold tracking-tight">{prot.title}</h4>
-                          <p className="text-xs text-slate-300 mt-1 leading-relaxed">{prot.desc}</p>
-                          <div className="text-[10px] bg-slate-900/80 px-2 py-1 border border-white/5 rounded mt-3 inline-block">
-                            {prot.dur}
-                          </div>
-                          
-                          <button 
-                            id={`launch-protocol-${prot.id}`}
-                            onClick={() => launchProtocol(prot.id as any)}
-                            className="mt-4 w-full bg-white hover:bg-slate-100 text-slate-950 text-xs font-bold font-sans py-2 rounded-xl flex items-center justify-center gap-1 transition"
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                        {Object.values(activationsLibrary).map((config) => (
+                          <div 
+                            key={config.id} 
+                            className="p-6 rounded-2xl bg-[#090f1d] border border-white/5 hover:border-cyan-500/30 transition-all flex flex-col justify-between"
                           >
-                            <Play className="w-3.5 h-3.5 fill-slate-950" /> Iniciar Protocolo Guiado
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* Interactive central simulation step widget */}
-                    <div className="lg:col-span-8 bg-[#090f1d] p-6 rounded-2xl border border-white/5 flex flex-col justify-between min-h-[500px]">
-                      {activeProtocol ? (
-                        <div className="space-y-6 flex-1 flex flex-col justify-between">
-                          
-                          <div className="flex justify-between items-center border-b border-white/5 pb-4">
                             <div>
-                              <span className="text-xs font-mono text-cyan-400 uppercase tracking-widest">SESSÃO NEUROATIVADA EM ANDAMENTO</span>
-                              <h3 className="text-lg font-bold text-white">Guia Ativo de {activeProtocol}</h3>
+                              <div className="text-[10px] text-cyan-500 font-mono mb-2 uppercase tracking-widest">{config.code} • {config.category}</div>
+                              <h4 className="text-lg font-bold tracking-tight text-white mb-2">{config.name}</h4>
+                              <div className="inline-block bg-slate-800 text-slate-300 text-[10px] px-2 py-1 rounded-full mb-3 uppercase tracking-wider">
+                                {config.transition}
+                              </div>
+                              <p className="text-xs text-slate-400 mt-2 leading-relaxed">{config.objective}</p>
                             </div>
-                            <span className="font-mono text-xs text-slate-400 bg-slate-950 px-3 py-1.5 rounded-full border border-white/10">
-                              Cronômetro: <strong className="text-cyan-400">{Math.floor(protocolTimer / 60)}:{String(protocolTimer % 60).padStart(2, '0')}</strong>
-                            </span>
-                          </div>
-
-                          {/* Interactive visual breathing guide */}
-                          <div className="flex flex-col items-center justify-center py-6 text-center">
                             
-                            <div className="relative w-40 h-40 flex items-center justify-center">
-                              {/* Background pulsing concentric waves inside the breathing circle */}
-                              <div className={`absolute inset-0 rounded-full bg-cyan-500/10 border-2 border-cyan-500/30 transition-all duration-[4s] 
-                                ${breatherState === 'inspire' ? 'scale-110' : breatherState === 'expire' ? 'scale-75' : 'scale-90'}`} 
-                              />
-                              <div className={`w-28 h-28 rounded-full bg-gradient-to-tr from-cyan-600 to-indigo-600 flex flex-col items-center justify-center border border-white/20 transition-all duration-[4s]
-                                ${breatherState === 'inspire' ? 'scale-105 shadow-lg shadow-cyan-500/30' : breatherState === 'expire' ? 'scale-90' : 'scale-100'}`}
-                              >
-                                <Brain className="w-8 h-8 text-white animate-pulse" />
-                                <span className="text-[10px] text-cyan-200 tracking-wider uppercase mt-1 font-semibold">{breatherState}</span>
+                            <div className="mt-8 flex items-center justify-between border-t border-white/5 pt-4">
+                              <div className="text-xs text-slate-500 flex items-center gap-1 font-mono">
+                                <Clock className="w-3.5 h-3.5" /> {config.estimatedTimeMin} MIN
                               </div>
-                            </div>
-
-                            <p className="text-white font-bold text-sm tracking-tight capitalize mt-6">
-                              {breatherState === 'inspire' ? 'Inspire profundamente pelo nariz (4s)' : 
-                               breatherState === 'retenha' ? 'Prenda a respiração e concentre a energia no peito (4s)' : 
-                               breatherState === 'expire' ? 'Retire o ar calmamente relaxando a mandíbula (4s)' : 
-                               'Repouse visualizando a rampa e união das águas (4s)'}
-                            </p>
-                            <p className="text-xs text-slate-400 max-w-sm mt-1 leading-normal">
-                              Siga o ritmo da ondulação. Sua frequência respiratória está sendo modulada para 6 ciclos/min.
-                            </p>
-                          </div>
-
-                          {/* Logging protocol outcome form after ending */}
-                          <div className="p-4 bg-slate-950 rounded-xl border border-white/5 space-y-4">
-                            <div className="text-xs font-bold text-slate-300">Gravar logs da sua calibragem:</div>
-                            
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                              <div>
-                                <label className="text-[11px] text-slate-400">Gere foco de percepção inicial (1-10):</label>
-                                <input 
-                                  type="number" min="1" max="10" 
-                                  value={protocolLogForm.focoAntes}
-                                  onChange={(e) => setProtocolLogForm({ ...protocolLogForm, focoAntes: Number(e.target.value) })}
-                                  className="w-full bg-slate-900 border border-white/10 rounded-lg p-2 text-xs text-white"
-                                />
-                              </div>
-                              <div>
-                                <label className="text-[11px] text-slate-400 font-bold text-cyan-400">Seu Foco calibrado imediato (1-10):</label>
-                                <input 
-                                  type="number" min="1" max="10" 
-                                  value={protocolLogForm.focoDepois}
-                                  onChange={(e) => setProtocolLogForm({ ...protocolLogForm, focoDepois: Number(e.target.value) })}
-                                  className="w-full bg-slate-900 border border-white/10 rounded-lg p-2 text-xs text-white font-mono text-cyan-300 font-bold"
-                                />
-                              </div>
-                            </div>
-
-                            <div>
-                              <input 
-                                type="text" 
-                                value={protocolLogForm.impacto}
-                                onChange={(e) => setProtocolLogForm({ ...protocolLogForm, impacto: e.target.value })}
-                                placeholder="Impacto emocional percebido: Mente limpa, batimentos desacelerados..." 
-                                className="w-full bg-slate-900 border border-white/10 rounded-lg p-2 text-xs text-white"
-                              />
-                            </div>
-
-                            <div className="flex gap-2">
                               <button 
-                                id="save-protocol-session-btn"
-                                onClick={handleSaveProtocolLog}
-                                className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-4 rounded-lg text-xs transition"
+                                onClick={() => {
+                                  // Directly launch activation
+                                  const session: any = {
+                                    session_id: `sess-${Date.now()}`,
+                                    athlete_id: athlete?.id || 'simulated-medina',
+                                    started_at: new Date().toISOString(),
+                                    ended_at: null,
+                                    initial_state: 'Livre',
+                                    recommended_activation: config.id,
+                                    activation_executed: config.id,
+                                    completed: false,
+                                    final_state: '',
+                                    feedback: '',
+                                    metadata: { source: 'library' }
+                                  };
+                                  setCurrentSession(session);
+                                  setActiveActivationConfig(config);
+                                  setActivationStepIndex(0);
+                                  setActivationStepTimeLeft(config?.steps[0]?.durationSeconds || 0);
+                                  setShowSessionModal(true);
+                                  setSessionTimer(0);
+                                  setIsSessionTimerRunning(true);
+                                }}
+                                className="bg-white text-slate-950 hover:bg-cyan-400 hover:text-slate-950 text-xs font-bold font-sans py-2 px-4 rounded-xl flex items-center justify-center gap-1 transition"
                               >
-                                Gravar Sessão Inteira no Histórico
-                              </button>
-                              <button 
-                                id="cancel-protocol-btn"
-                                onClick={resetActiveProtocol}
-                                className="bg-white/5 hover:bg-white/10 text-slate-300 py-2 px-4 rounded-lg text-xs transition"
-                              >
-                                Sair sem salvar
+                                <Play className="w-3.5 h-3.5 fill-current" /> Iniciar Sessão
                               </button>
                             </div>
                           </div>
-
-                        </div>
-                      ) : (
-                        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-3">
-                          <Brain className="w-12 h-12 text-slate-600 animate-bounce" />
-                          <h3 className="font-bold text-slate-300 text-md">Nenhum Guia de Sessão Ativo</h3>
-                          <p className="text-xs text-slate-500 max-w-sm leading-relaxed">
-                            Selecione um dos 3 neuro-protocolos à esquerda para inicializar o cronômetro respiratório e sintonizar os batimentos regenerativos guiados.
-                          </p>
-                        </div>
-                      )}
-
-                      {/* Historic list */}
-                      {protocols.length > 0 && !activeProtocol && (
-                        <div className="mt-6 pt-6 border-t border-white/5">
-                          <h4 className="text-xs font-mono font-bold text-slate-400 uppercase tracking-widest mb-3">HISTÓRICO ATIVO DE EXECUTADOS</h4>
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                            {protocols.slice(0,3).map((use) => (
-                              <div key={use.id} className="p-3 bg-slate-950 rounded-lg border border-white/5 text-[11px] space-y-1.5">
-                                <div className="flex justify-between items-center font-bold">
-                                  <span className="text-cyan-400 font-mono">#{use.protocoloTipo}</span>
-                                  <span className="text-slate-500 text-[9px] font-mono">{use.data}</span>
-                                </div>
-                                <div className="text-slate-300 leading-tight">Foco de {use.focoAntes} para <strong className="text-emerald-400">{use.focoDepois}</strong></div>
-                                <div className="text-[10px] text-slate-500 line-clamp-1 italic">"{use.impactoEmocional}"</div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
+                        ))}
+                      </div>
                     </div>
+                    
+                    {/* Historic list */}
+                    {protocols.length > 0 && (
+                      <div className="mt-8 pt-8 border-t border-white/5">
+                        <h4 className="text-xs font-mono font-bold text-slate-400 uppercase tracking-widest mb-4">HISTÓRICO DE ATIVAÇÕES</h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                          {protocols.map((use) => (
+                            <div key={use.id} className="p-4 bg-slate-900/50 rounded-xl border border-white/5 text-[11px] space-y-2">
+                              <div className="flex justify-between items-center font-bold">
+                                <span className="text-cyan-400 font-mono">#{use.protocoloTipo}</span>
+                                <span className="text-slate-500 text-[10px] font-mono">
+                                  {new Date(use.data).toLocaleDateString()}
+                                </span>
+                              </div>
+                              <div className="text-slate-300 flex justify-between">
+                                <span>Duração: {use.duracaoMinutos} min</span>
+                              </div>
+                              <div className="text-emerald-400 italic font-mono pt-2 border-t border-white/5">"{use.impactoEmocional}"</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1755,7 +2275,7 @@ export default function App() {
                     {/* Log post event report form */}
                     <div className="lg:col-span-7 bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-6">
                       <div>
-                        <h3 className="text-md font-bold text-white">GRAVAR RELATÓRIO PÓS-BATERIA COMPLETO</h3>
+                        <h3 className="text-md font-bold text-white">FECHAMENTO DA PERFORMANCE</h3>
                         <p className="text-xs text-slate-400">Analise minuciosamente os estados cognitivos pós-competição e resgate os aprendizados práticos.</p>
                       </div>
 
@@ -1918,7 +2438,7 @@ export default function App() {
                             <Sparkles className="w-5 h-5 text-slate-950" />
                           </div>
                           <div>
-                            <h3 className="text-sm font-bold text-white">O.N.D.A. AI - Mentor de Elite</h3>
+                            <h3 className="text-sm font-bold text-white">Coach O.N.D.A. - Mentor de Elite</h3>
                             <p className="text-[10px] uppercase font-mono text-cyan-400">Sintonizador neural ativo (Gemini 3.5 Flash)</p>
                           </div>
                         </div>
@@ -1953,7 +2473,7 @@ export default function App() {
                           {chatLoading && (
                             <div className="flex gap-2 items-center text-xs text-slate-500 pl-4">
                               <RefreshCw className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                              <span>IA O.N.D.A. AI está estimulando o cerebelo...</span>
+                              <span>IA Coach O.N.D.A. está estimulando o cerebelo...</span>
                             </div>
                           )}
                         </div>
@@ -1993,7 +2513,7 @@ export default function App() {
                             value={chatInput}
                             onChange={(e) => setChatInput(e.target.value)}
                             onKeyDown={(e) => e.key === 'Enter' && handleSendChatMessage()}
-                            placeholder="Perguntar ao O.N.D.A. AI..." 
+                            placeholder="Perguntar ao Coach O.N.D.A...." 
                             className="flex-1 bg-slate-950 border border-white/5 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-cyan-400"
                           />
                           <button 
@@ -2082,74 +2602,329 @@ export default function App() {
                 {/* ========================================================
                     TAB: COACH SUITE (ÁREA DO MENTOR)
                     ======================================================== */}
+                {/* ========================================================
+                    TAB: COACH SUITE (ÁREA DO MENTOR)
+                    ======================================================== */}
                 {activeTab === 'coach-suite' && (
                   <div className="space-y-6" id="coach-suite-container">
                     
-                    <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5">
-                      <div className="flex flex-wrap justify-between items-center gap-4">
-                        <div>
-                          <h3 className="text-md font-bold text-white">SUITE DE ATENDIMENTO DE MENTORES ONDA</h3>
-                          <p className="text-xs text-slate-400">Analise os relatórios dos atletas sob sua tutela tática e crie planos direcionados.</p>
-                        </div>
-                        <span className="text-xs bg-indigo-500/20 text-indigo-300 font-bold px-3 py-1.5 border border-indigo-500/20 rounded-lg">
-                          Coach Mental: Dr. Roberto Marques
-                        </span>
+                    <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 flex flex-wrap justify-between items-center gap-4">
+                      <div>
+                        <h3 className="text-md font-bold text-white text-lg flex items-center gap-2">
+                          <Users className="w-5 h-5 text-indigo-400" /> SUÍTE TÁTICA E CLÍNICA DE MENTORES O.N.D.A.
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Gerencie os atletas de elite sob sua tutela, cadastre novos perfis completos e analise as métricas de performance integradas.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={() => {
+                            // Find active mentor or select the first one as default
+                            const mId = mentorsList[0]?.id || 'mentor-1';
+                            setNewAthleteForm(prev => ({ ...prev, mentorId: mId }));
+                            setShowAthleteModal(true);
+                          }}
+                          className="bg-indigo-600 hover:bg-indigo-500 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-2 transition cursor-pointer text-white"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Cadastrar Novo Atleta</span>
+                        </button>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
                       {/* Athlete database list */}
-                      <div className="lg:col-span-8 bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4">
-                        <h4 className="text-xs font-bold font-mono text-slate-400 uppercase tracking-widest">Base de Atletas Supervisionados</h4>
+                      <div className="lg:col-span-8 bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 font-sans">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-bold font-mono text-slate-400 uppercase tracking-widest">Atletas Supervisionados por Você</h4>
+                          <span className="text-[10px] bg-slate-800 text-slate-300 font-bold px-2 py-1 rounded font-mono">
+                            Total: {athletesList.length} Atletas
+                          </span>
+                        </div>
                         
                         <div className="space-y-3">
-                          <div className="p-4 bg-slate-950 rounded-xl border border-white/5 flex flex-wrap justify-between items-center gap-4">
-                            <div className="flex items-center gap-3">
-                              <img src={athlete?.fotoUrl} className="w-12 h-12 rounded-lg object-cover" alt="" />
-                              <div>
-                                <h4 className="text-sm font-bold text-white">{athlete?.nome}</h4>
-                                <p className="text-xs text-cyan-400 font-mono">{athlete?.modalidade}</p>
-                              </div>
+                          {athletesList.length === 0 ? (
+                            <div className="p-8 text-center bg-slate-950/40 rounded-xl border border-dashed border-white/5 text-slate-500 text-xs">
+                              Nenhum atleta cadastrado. Use o botão acima para adicionar um atleta corporificado com todos os dados.
                             </div>
-                            <div className="text-right">
-                              <span className="text-xs bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded font-mono">RETORNO EM ALTA</span>
-                              <div className="text-xs text-slate-500 font-mono mt-1">Prontidão Mental: 82%</div>
-                            </div>
-                          </div>
-
-                          <div className="p-4 bg-slate-950 rounded-xl border border-white/5 flex flex-wrap justify-between items-center gap-4 opacity-50">
-                            <div className="flex items-center gap-3">
-                              <div className="w-12 h-12 rounded-lg bg-slate-800 flex items-center justify-center font-bold text-slate-500">TS</div>
-                              <div>
-                                <h4 className="text-sm font-bold text-white">Thiago "Swell" Santos (Histórico Piloto #02)</h4>
-                                <p className="text-xs text-slate-400 font-mono">Skate Park Pro (Fase Pré-Olímpica)</p>
-                              </div>
-                            </div>
-                            <div className="text-right">
-                              <span className="text-xs bg-amber-500/10 border border-amber-500/20 text-amber-400 px-2 py-0.5 rounded font-mono">LESIONADO</span>
-                              <div className="text-xs text-slate-500 font-mono mt-1">Sessões adiadas</div>
-                            </div>
-                          </div>
+                          ) : (
+                            athletesList.map((a) => {
+                              const isActive = selectedAthleteId === a.id;
+                              return (
+                                <div 
+                                  key={a.id} 
+                                  className={`p-4 rounded-xl border transition-all flex flex-wrap justify-between items-center gap-4 ${
+                                    isActive 
+                                      ? 'bg-indigo-950/40 border-indigo-500/55 shadow-lg shadow-indigo-500/5' 
+                                      : 'bg-slate-950 hover:bg-slate-900 border-white/5'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <div className="relative">
+                                      <img src={a.fotoUrl} className="w-12 h-12 rounded-lg object-cover" alt="" />
+                                      {isActive && (
+                                        <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 border border-[#090f1d] flex items-center justify-center" title="Atleta Ativo no Workspace">
+                                          <Check className="w-2 h-2 text-white stroke-[4]" />
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div>
+                                      <div className="flex items-center gap-2 text-left">
+                                        <h4 className="text-sm font-bold text-white">{a.nome}</h4>
+                                        <span className="text-[10px] bg-indigo-900/40 text-indigo-300 font-mono px-1.5 py-0.5 rounded">
+                                          {a.rankingAtual || 'World Class'}
+                                        </span>
+                                      </div>
+                                      <p className="text-xs text-lime-400 font-mono mt-0.5 text-left">{a.modalidade}</p>
+                                      <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-1 truncate max-w-xs sm:max-w-md">
+                                        <span className="font-semibold text-slate-400">Objetivo:</span> {a.objetivoPrincipal}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      onClick={() => selectAthleteContext(a.id)}
+                                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                                        isActive 
+                                          ? 'bg-emerald-500/20 text-emerald-300 pointer-events-none' 
+                                          : 'bg-slate-800 hover:bg-slate-700 text-white cursor-pointer'
+                                      }`}
+                                    >
+                                      {isActive ? 'Monitorando' : 'Monitorar'}
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeleteAthlete(a.id)}
+                                      className="p-1.5 bg-red-950/30 hover:bg-red-950/80 border border-red-500/10 text-red-400 hover:text-red-300 rounded-lg text-xs transition cursor-pointer"
+                                      title="Excluir Atleta"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
                         </div>
+
+                        {/* Extra informational context */}
+                        <div className="p-4 bg-indigo-950/20 rounded-xl border border-indigo-500/10 text-[11px] text-slate-400 leading-relaxed space-y-1.5 text-left">
+                          <span className="font-bold text-indigo-400 flex items-center gap-1">
+                            <Info className="w-3.5 h-3.5" /> DICA DO SISTEMA DE TRABALHO
+                          </span>
+                          <p>
+                            Ao clicar em <strong>"Monitorar"</strong>, o cockpit do O.N.D.A. carrega a matriz cognitiva e dados exclusivos deste atleta no Workspace Central. Todas as biometrias, logbooks diários e eventos mostrados no painel principal serão atualizados no contexto dele.
+                          </p>
+                        </div>
+
+                        {/* 📈 DIAGNÓSTICO DE EVOLUÇÃO, DIÁRIOS & PROTOCOLO DO ATLETA CLÍNICO */}
+                        {(() => {
+                          if (!athlete) return (
+                            <div className="p-6 rounded-2xl bg-slate-950 border border-white/5 border-dashed text-center text-slate-500 text-xs text-left font-sans mt-6">
+                              Selecione um atleta acima e clique em <strong>"Monitorar"</strong> para visualizar a evolução neural integrada, logbooks e frequência de treinos diários.
+                            </div>
+                          );
+                          
+                          const todayStr = '2026-06-09';
+                          const realToday = new Date().toISOString().split('T')[0];
+                          const fezDiarioHoje = journals.some(j => j.data === todayStr || j.data === realToday);
+                          const usouProtocoloHoje = protocols.some(p => p.data === todayStr || p.data === realToday);
+                          
+                          // Calcular médias emocionais
+                          const numJournals = journals.length;
+                          const avgEnergia = numJournals > 0 ? (journals.reduce((sum, j) => sum + j.energia, 0) / numJournals).toFixed(1) : '0';
+                          const avgConfiança = numJournals > 0 ? (journals.reduce((sum, j) => sum + j.confianca, 0) / numJournals).toFixed(1) : '0';
+                          const avgAnsiedade = numJournals > 0 ? (journals.reduce((sum, j) => sum + j.ansiedade, 0) / numJournals).toFixed(1) : '0';
+
+                          return (
+                            <div className="mt-6 bg-[#000000]/30 p-6 rounded-2xl border border-white/5 space-y-6 text-left font-sans" id="painel-evolutivo-coach">
+                              <div className="flex items-center justify-between border-b border-white/5 pb-4">
+                                <div className="text-left">
+                                  <h4 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                                    <TrendingUp className="w-4 h-4 text-emerald-400" /> Cockpit Evolutivo Integrado
+                                  </h4>
+                                  <p className="text-[11px] text-slate-500 mt-0.5 leading-normal">
+                                    Acompanhamento clínico da aderência técnica, lesões e oscilações emocionais de: <strong className="text-indigo-400 font-semibold">{athlete.nome}</strong>.
+                                  </p>
+                                </div>
+                                <span className="text-[10px] bg-emerald-500/10 text-emerald-400 font-bold px-2.5 py-1 rounded-full font-mono flex-shrink-0">
+                                  Atleta Monitorado
+                                </span>
+                              </div>
+
+                              {/* 1. Status das Rotinas de Hoje */}
+                              <div className="space-y-2 text-left">
+                                <span className="text-[10px] font-mono text-slate-500 uppercase tracking-widest block font-bold">Rotinas de Hoje ({todayStr})</span>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                  {/* Diario de Logbook status */}
+                                  <div className={`p-4 rounded-xl border flex items-center justify-between ${
+                                    fezDiarioHoje 
+                                      ? 'bg-emerald-950/20 border-emerald-500/30' 
+                                      : 'bg-slate-950 border-white/5'
+                                  }`}>
+                                    <div className="space-y-1">
+                                      <span className="text-[10px] font-mono text-slate-500 block uppercase">Check-In Diário</span>
+                                      <span className={`text-xs font-bold leading-normal block ${fezDiarioHoje ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                        {fezDiarioHoje ? '✓ Cadastrado hoje' : '⚠ Sem check-in de hoje'}
+                                      </span>
+                                    </div>
+                                    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ${fezDiarioHoje ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/20' : 'bg-slate-900 border border-white/10 text-slate-500'}`}>
+                                      {fezDiarioHoje ? '100' : '0'}%
+                                    </div>
+                                  </div>
+
+                                  {/* Protocolo Mental status */}
+                                  <div className={`p-4 rounded-xl border flex items-center justify-between ${
+                                    usouProtocoloHoje 
+                                      ? 'bg-emerald-950/20 border-emerald-500/30' 
+                                      : 'bg-slate-950 border-white/5'
+                                  }`}>
+                                    <div className="space-y-1">
+                                      <span className="text-[10px] font-mono text-slate-500 block uppercase">Protocolo Respiratório</span>
+                                      <span className={`text-xs font-bold leading-normal block ${usouProtocoloHoje ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                        {usouProtocoloHoje ? '✓ Executado hoje' : '⚠ Sem prática hoje'}
+                                      </span>
+                                    </div>
+                                    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ${usouProtocoloHoje ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/20' : 'bg-slate-900 border border-white/10 text-slate-500'}`}>
+                                      {usouProtocoloHoje ? '100' : '0'}%
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* 2. Médias Emocionais e Fidelidade */}
+                              <div className="grid grid-cols-3 gap-2 bg-slate-950/70 p-4 rounded-xl border border-white/5 text-left">
+                                <div className="space-y-1">
+                                  <span className="text-[9px] font-mono text-slate-500 uppercase block font-bold">Dias Preenchidos</span>
+                                  <span className="text-base font-mono font-bold text-cyan-400 block">{numJournals} registros</span>
+                                </div>
+                                <div className="space-y-1 border-x border-white/5 px-2">
+                                  <span className="text-[9px] font-mono text-slate-500 uppercase block font-bold">Confiança Média</span>
+                                  <span className="text-base font-mono font-bold text-amber-400 block">{avgConfiança}/10</span>
+                                </div>
+                                <div className="space-y-1 pl-2">
+                                  <span className="text-[9px] font-mono text-slate-500 uppercase block font-bold">Ansiedade Média</span>
+                                  <span className="text-base font-mono font-bold text-red-400 block">{avgAnsiedade}/10</span>
+                                </div>
+                              </div>
+
+                              {/* 3. Gráfico de Evolução Neural de Prontidão */}
+                              {numJournals > 0 && (
+                                <div className="space-y-2 text-left">
+                                  <span className="text-[10px] font-mono text-slate-500 uppercase block tracking-widest font-bold">Flutuação de Ansiedade vs. Autoconfiança</span>
+                                  <div className="bg-slate-950 p-4 rounded-xl border border-white/5 space-y-3">
+                                    <div className="h-28 flex items-end justify-between gap-1 pt-4 border-b border-white/5 relative">
+                                      <div className="absolute left-0 top-0 text-[8px] font-mono text-slate-600">10 (Máx)</div>
+                                      <div className="absolute left-0 bottom-1 text-[8px] font-mono text-slate-600">0</div>
+                                      
+                                      {journals.slice(-6).map((j, idx) => {
+                                        const hConfidence = (Math.max(0.5, Math.min(10, j.confianca)) * 10) + '%';
+                                        const hAnxiety = (Math.max(0.5, Math.min(10, j.ansiedade)) * 10) + '%';
+                                        return (
+                                          <div key={idx} className="flex-1 flex flex-col items-center group relative">
+                                            <div className="absolute bottom-12 bg-slate-900 border border-indigo-500/30 text-[9px] p-2 rounded shadow-2xl opacity-0 group-hover:opacity-100 transition-all pointer-events-none z-10 w-28 text-left space-y-0.5">
+                                              <p className="font-bold text-white font-mono text-[8px]">{j.data}</p>
+                                              <p className="text-cyan-400">Confiança: <span className="font-bold">{j.confianca}</span></p>
+                                              <p className="text-red-400">Ansiedade: <span className="font-bold">{j.ansiedade}</span></p>
+                                            </div>
+
+                                            <div className="flex items-end gap-1 h-20 w-fit">
+                                              {/* Barra Confiança (Cyan) */}
+                                              <div 
+                                                style={{ height: hConfidence }} 
+                                                className="w-2 bg-cyan-400 rounded-t-sm"
+                                              />
+                                              {/* Barra Ansiedade (Red) */}
+                                              <div 
+                                                style={{ height: hAnxiety }} 
+                                                className="w-2 bg-red-500 rounded-t-sm"
+                                              />
+                                            </div>
+                                            
+                                            <span className="text-[8px] text-slate-500 font-mono mt-1 w-10 truncate text-center">
+                                              {j.data.substring(5)}
+                                            </span>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                    <div className="flex flex-wrap justify-center items-center gap-4 text-[9px] font-mono pt-1">
+                                      <div className="flex items-center gap-1">
+                                        <span className="w-2 h-2 rounded bg-cyan-400 block" />
+                                        <span className="text-slate-500">Autoconfiança</span>
+                                      </div>
+                                      <div className="flex items-center gap-1">
+                                        <span className="w-2 h-2 rounded bg-red-500 block" />
+                                        <span className="text-slate-500">Ansiedade de Mar</span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* 4. Logs de Feedback Subjetivo do competidor */}
+                              <div className="space-y-3 text-left">
+                                <span className="text-[10px] font-mono text-slate-500 uppercase tracking-widest block font-bold">Anotações Reais de Logbook de Mar</span>
+                                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                                  {journals.slice(0, 3).map((j, idx) => (
+                                    <div key={j.id || idx} className="p-3 bg-slate-950/40 rounded-xl border border-white/5 space-y-1.5">
+                                      <div className="flex justify-between items-center gap-2">
+                                        <span className="text-[10px] text-indigo-400 font-mono font-bold bg-slate-900 border border-white/5 px-2 py-0.5 rounded">{j.data}</span>
+                                        <div className="flex gap-2 text-[9px] font-mono">
+                                          <span className="text-cyan-400">Energia: <strong className="text-white">{j.energia}</strong></span>
+                                          <span className="text-amber-400">Confiança: <strong className="text-white">{j.confianca}</strong></span>
+                                          <span className="text-red-400 font-bold">Ansiedade: <strong className="text-white">{j.ansiedade}</strong></span>
+                                        </div>
+                                      </div>
+                                      <p className="text-xs text-slate-300 leading-relaxed italic">
+                                        "{j.comoEstouHoje || 'Nenhum detalhe textual postado.'}"
+                                      </p>
+                                    </div>
+                                  ))}
+                                  {journals.length === 0 && (
+                                    <div className="text-center text-xs text-slate-500 py-4">Sem diários relatados para o atleta ativo.</div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Diagnostic evaluations form direct trigger */}
                       <div className="lg:col-span-4 bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4">
-                        <h4 className="text-xs font-bold font-mono text-slate-400 uppercase tracking-wider">REGISTRAR ENCONTRO CLÍNICO COGNITIVO</h4>
-                        <p className="text-xs text-slate-400 leading-relaxed">Como mestre coach, registre as diretrizes dadas ao surfista Medina após visualizarem suas notas em Sydney.</p>
+                        <h4 className="text-xs font-bold font-mono text-slate-400 uppercase tracking-wider text-left font-mono">REGISTRAR ENCONTRO TÁTICO COGNITIVO</h4>
+                        <p className="text-xs text-slate-400 leading-relaxed text-left">
+                          Como coach clínico mental esportivo, registre as anotações evolutivas e as diretrizes clínicas de sua sessão com: <strong className="text-white">{athlete?.nome || 'Atleta Selecionado'}</strong>.
+                        </p>
 
                         <div className="space-y-4">
+                          <div>
+                            <span className="text-[10px] font-mono text-slate-500 uppercase block mb-1 text-left">Métricas Prontidão</span>
+                            <div className="grid grid-cols-2 gap-2 text-xs">
+                              <div className="bg-slate-950 p-2 rounded border border-white/5 text-left">
+                                <span className="text-slate-500 text-[10px] block">Flow Ativo</span>
+                                <span className="font-bold font-mono text-cyan-400">{scores?.flow?.toFixed(1) || '8.0'}/10</span>
+                              </div>
+                              <div className="bg-slate-950 p-2 rounded border border-white/5 text-left">
+                                <span className="text-slate-500 text-[10px] block">Recuperação</span>
+                                <span className="font-bold font-mono text-emerald-400">{scores?.recuperacao?.toFixed(1) || '7.5'}/10</span>
+                              </div>
+                            </div>
+                          </div>
+
                           <textarea 
-                            rows={4}
-                            placeholder="Anotações clínicas: Calibramos que o medo residual de balsa em Teahupo'o está associado ao desalinhamento de respiração." 
-                            className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-xs text-white"
+                            rows={5}
+                            placeholder="Anotações de bio-feedback: Calibramos que o medo residual de impacto em ondas de consequência associado ao Teahupo'o está controlado. Orientado o protocolo respiratório de calmaria com inspiração curta e retenção prolongada..." 
+                            className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-xs text-white placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                           />
                           <button 
                             id="save-clinical-note-btn"
-                            onClick={() => alert('Notas clínicas incorporadas eletronicamente na ONDA Secure Databases.')}
-                            className="w-full bg-indigo-600 hover:bg-indigo-500 font-bold py-2.5 rounded-xl text-xs transition"
+                            onClick={() => alert(`Anotações clínicas do atleta ${athlete?.nome || 'Wiggolly Dantas'} foram integradas eletronicamente com os servidores de segurança da O.N.D.A.`)}
+                            className="w-full bg-indigo-600 hover:bg-indigo-500 font-bold py-2.5 rounded-xl text-xs transition cursor-pointer text-white"
                           >
-                            Registrar Anotações Securas
+                            Salvar Evolução Médica
                           </button>
                         </div>
                       </div>
@@ -2165,19 +2940,38 @@ export default function App() {
                 {activeTab === 'admin-suite' && (
                   <div className="space-y-6" id="admin-suite-container">
                     
-                    <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5">
-                      <h3 className="text-md font-bold text-white">DASHBOARD EXECUTIVO GLOBAL</h3>
-                      <p className="text-xs text-slate-400">Administração geral de metodologias e licenciamento da clínica mental esportiva O.N.D.A.</p>
+                    <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 flex flex-wrap justify-between items-center gap-4">
+                      <div>
+                        <h3 className="text-md font-bold text-white text-lg flex items-center gap-2">
+                          <Database className="w-5 h-5 text-blue-400" /> PAINEL ADMINISTRATOR SAAS GLOBAL
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-1 text-left">
+                          Licenciamento de consultórios, controle absoluto de mentores cadastrados e métricas do ecossistema esportivo.
+                        </p>
+                      </div>
+                      <div>
+                        <button
+                          onClick={() => {
+                            setEditingMentorId(null);
+                            setNewMentorForm({ nome: '', email: '', especialidade: '', telefone: '', regiao: '', atletasMaximos: 10 });
+                            setShowMentorModal(true);
+                          }}
+                          className="bg-blue-600 hover:bg-blue-500 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-2 transition cursor-pointer text-white"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Cadastrar Novo Mentor</span>
+                        </button>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
                       {[
-                        { title: 'Atletas Proprietários', count: '1', sub: 'Surfista Piloto Ativo', color: 'text-cyan-400' },
-                        { title: 'Mentores / Coaches Clínicos', count: '4', sub: 'Dr. Roberto Marques + 3', color: 'text-indigo-400' },
-                        { title: 'Pesos de Diagnósticos', count: '10', sub: '10 Vetores ativos', color: 'text-teal-400' },
-                        { title: 'Fases do Roadmap de Expansão', count: '4 Fases', sub: 'MVP ao Escalar Secundário', color: 'text-amber-400' }
+                        { title: 'Mentores Clínicos', count: mentorsList.length.toString(), sub: 'Profissionais Ativos', color: 'text-indigo-400' },
+                        { title: 'Atletas no Sistema', count: athletesList.length.toString(), sub: 'Prontidão tática neural', color: 'text-cyan-400' },
+                        { title: 'Módulos Métricos', count: '10 Dimensões', sub: 'Vetores de Calibração', color: 'text-teal-400' },
+                        { title: 'Fases Licenciadas', count: 'CT & Park', sub: 'Modalidades Habilitadas', color: 'text-amber-400' }
                       ].map((item, i) => (
-                        <div key={i} className="bg-[#090f1d] p-5 rounded-2xl border border-white/5">
+                        <div key={i} className="bg-[#090f1d] p-5 rounded-2xl border border-white/5 text-left">
                           <span className="text-[10px] text-slate-500 font-mono tracking-widest block uppercase">{item.title}</span>
                           <div className={`text-2xl font-bold font-mono mt-2 ${item.color}`}>{item.count}</div>
                           <span className="text-xs text-slate-400 mt-1 block">{item.sub}</span>
@@ -2185,132 +2979,431 @@ export default function App() {
                       ))}
                     </div>
 
+                    {/* Supabase Diagnostic */}
+                    <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 text-left">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-200">DIAGNÓSTICO DE CONEXÃO SUPABASE</h3>
+                          <p className="text-xs text-slate-400 mt-1">Verifique se o banco de dados V2.0 está online e respondendo a consultas.</p>
+                        </div>
+                        <button
+                          onClick={runDiagnostic}
+                          disabled={diagnosticLoading}
+                          className="bg-slate-800 hover:bg-slate-700 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-2 transition cursor-pointer text-white disabled:opacity-50"
+                        >
+                          <Activity className={`w-4 h-4 ${diagnosticLoading ? 'animate-spin' : ''}`} />
+                          <span>{diagnosticLoading ? 'Testando...' : 'Testar Conexão'}</span>
+                        </button>
+                      </div>
+                      
+                      {diagnosticResult && (
+                        <div className={`mt-4 p-4 rounded-xl border text-xs font-mono ${diagnosticResult.status === 'success' ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-red-500/10 border-red-500/20 text-red-400'}`}>
+                          <div className="font-bold mb-2 flex items-center gap-2">
+                            <span className={`w-2 h-2 rounded-full ${diagnosticResult.status === 'success' ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'}`}></span>
+                            {diagnosticResult.status.toUpperCase()} - {diagnosticResult.message}
+                          </div>
+                          {diagnosticResult.data && (
+                            <pre className="mt-2 text-[10px] bg-black/30 p-2 rounded overflow-auto text-slate-300">
+                              {JSON.stringify(diagnosticResult.data, null, 2)}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Mentors Catalog management */}
                     <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4">
-                      <h3 className="text-sm font-bold text-slate-200">GERENCIAMENTO METODOLÓGICO CLÍNICO</h3>
-                      <div className="p-4 bg-slate-950 rounded-xl border border-white/5 text-xs text-slate-400 space-y-2 leading-relaxed">
-                        <p>O Administrador Master tem controle absoluto sobre as fórmulas e equações do Mapa Neuroemocional de todos os usuários.</p>
-                        <ul className="list-disc pl-5 space-y-1">
-                          <li>Fórmula Ativa: <code className="bg-slate-900 px-1 py-0.5 rounded font-mono text-cyan-300">OverallPerformance = Sum(All 10 Dimensions) / 10</code></li>
-                          <li>Integração Wearables habilitada para futuras etapas Whoop / Oura Ring / Garmin API.</li>
-                        </ul>
+                      <h3 className="text-sm font-bold text-slate-200 text-left">CADASTRO DE LICENÇAS E MENTORES DA CLÍNICA</h3>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-white/5 text-slate-500 font-mono">
+                              <th className="pb-3 pt-2 font-semibold">Nome / E-mail</th>
+                              <th className="pb-3 pt-2 font-semibold">Especialidade / Foco</th>
+                              <th className="pb-3 pt-2 font-semibold">Região / Contato</th>
+                              <th className="pb-3 pt-2 font-semibold text-center">Atletas Máx.</th>
+                              <th className="pb-3 pt-2 font-semibold text-right">Ações</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {mentorsList.length === 0 ? (
+                              <tr>
+                                <td colSpan={5} className="py-6 text-center text-slate-500">
+                                  Nenhum mentor registrado no banco de dados SaaS.
+                                </td>
+                              </tr>
+                            ) : (
+                              mentorsList.map((m) => (
+                                <tr key={m.id} className="border-b border-white/5 hover:bg-slate-950/40 text-left">
+                                  <td className="py-3">
+                                    <div className="font-bold text-white">{m.nome}</div>
+                                    <div className="text-[11px] text-slate-500 font-mono">{m.email}</div>
+                                  </td>
+                                  <td className="py-3 text-slate-300 font-mono text-[11px]">{m.especialidade}</td>
+                                  <td className="py-3">
+                                    <div className="text-slate-300">{m.regiao || 'N/A'}</div>
+                                    <div className="text-[11px] text-slate-500 font-mono">{m.telefone || 'S/T'}</div>
+                                  </td>
+                                  <td className="py-3 text-center text-indigo-400 font-bold font-mono">{m.atletasMaximos}</td>
+                                  <td className="py-3 text-right space-x-1.5 whitespace-nowrap">
+                                    <button
+                                      onClick={() => {
+                                        setEditingMentorId(m.id);
+                                        setNewMentorForm({
+                                          nome: m.nome,
+                                          email: m.email,
+                                          especialidade: m.especialidade,
+                                          telefone: m.telefone,
+                                          regiao: m.regiao,
+                                          atletasMaximos: m.atletasMaximos
+                                        });
+                                        setShowMentorModal(true);
+                                      }}
+                                      className="p-1.5 bg-blue-950/20 hover:bg-blue-950/60 border border-blue-500/10 text-blue-400 hover:text-blue-300 rounded inline-block cursor-pointer transition"
+                                      title="Editar Mentor"
+                                    >
+                                      <Edit className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeleteMentor(m.id)}
+                                      className="p-1.5 bg-red-950/20 hover:bg-red-950/60 border border-red-500/10 text-red-400 hover:text-red-300 rounded inline-block cursor-pointer transition"
+                                      title="Deletar Mentor"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
                       </div>
                     </div>
 
+                    {/* VISÃO GLOBAL DE MENTORES E SEUS ATLETAS ORIENTADOS */}
+                    <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-6 text-left">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-200 flex items-center gap-2 font-sans">
+                          <Users className="w-4 h-4 text-cyan-400" /> ECOSSISTEMA COMPLETO: RENDIMENTO & ATLETAS POR MENTOR ATIVO
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Visão geral unificada para o Administrador Master acompanhar o status de prontidão neurocognitiva de cada surfista ou atleta de elite dividido por seu respectivo mentor.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                        {mentorsList.length === 0 ? (
+                          <div className="col-span-2 p-8 text-center bg-slate-950/40 rounded-xl border border-dashed border-white/5 text-slate-500 text-xs">
+                            Nenhum mentor registrado no ecossistema de dados. Cadastre um mentor para visualizar suas tutorias de atletas.
+                          </div>
+                        ) : (
+                          mentorsList.map((m) => {
+                            const mentorAthletes = athletesList.filter(a => a.mentorId === m.id);
+                            return (
+                              <div key={m.id} className="p-5 bg-slate-950/75 rounded-xl border border-white/5 space-y-4">
+                                <div className="flex justify-between items-start border-b border-white/5 pb-3">
+                                  <div>
+                                    <h4 className="text-sm font-bold text-indigo-300 font-sans">{m.nome}</h4>
+                                    <span className="text-[10px] text-slate-400 font-mono tracking-wide">{m.especialidade}</span>
+                                  </div>
+                                  <span className="text-[10px] bg-indigo-500/10 text-indigo-400 border border-indigo-500/15 px-2 py-1 rounded font-mono font-bold">
+                                    Carteira: {mentorAthletes.length} de {m.atletasMaximos} máx
+                                  </span>
+                                </div>
+
+                                <div className="space-y-2">
+                                  {mentorAthletes.length === 0 ? (
+                                    <div className="py-4 text-center text-slate-600 text-[11px] bg-slate-950 rounded border border-dashed border-white/5">
+                                      Nenhum participante sob os cuidados clínicos deste mentor.
+                                    </div>
+                                  ) : (
+                                    mentorAthletes.map((a) => {
+                                      const isMonitored = selectedAthleteId === a.id;
+                                      return (
+                                        <div key={a.id} className="p-3 bg-[#090f1d] rounded-lg border border-white/5 flex items-center justify-between gap-3 hover:border-indigo-500/20 transition-all">
+                                          <div className="flex items-center gap-3 min-w-0">
+                                            <img src={a.fotoUrl} className="w-9 h-9 rounded object-cover flex-shrink-0" alt="" />
+                                            <div className="min-w-0 text-left">
+                                              <div className="flex items-center gap-1.5 flex-wrap">
+                                                <h5 className="text-xs font-bold text-white truncate">{a.nome}</h5>
+                                                <span className="text-[9px] bg-slate-800 text-slate-300 px-1 py-0.2 rounded font-mono">
+                                                  {a.rankingAtual || 'WCL'}
+                                                </span>
+                                              </div>
+                                              <p className="text-[10px] text-lime-400 font-mono truncate">{a.modalidade}</p>
+                                            </div>
+                                          </div>
+                                          <div className="flex items-center gap-2">
+                                            <button
+                                              onClick={() => {
+                                                selectAthleteContext(a.id);
+                                                setActiveTab('dashboard');
+                                                alert(`[AUDITORIA ADMIN] Workspace centralizado para analisar o prontuário de ${a.nome}`);
+                                              }}
+                                              className={`px-2 py-1 rounded text-[10px] font-mono transition font-bold ${
+                                                isMonitored 
+                                                  ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' 
+                                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer'
+                                              }`}
+                                            >
+                                              {isMonitored ? 'Painel Ativo' : 'Ver Prontuário'}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      );
+                                    })
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      {/* Atletas Sem Mentor Vinculado */}
+                      {(() => {
+                        const unassigned = athletesList.filter(a => !a.mentorId || !mentorsList.some(m => m.id === a.mentorId));
+                        if (unassigned.length > 0) {
+                          return (
+                            <div className="p-4 bg-amber-950/15 border border-amber-500/20 rounded-xl space-y-3">
+                              <h4 className="text-xs font-bold text-amber-400 font-mono uppercase tracking-wider">
+                                Atletas de Elite Pendentes de Vinculação Clínica ({unassigned.length})
+                              </h4>
+                              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                                {unassigned.map((a) => (
+                                  <div key={a.id} className="p-2.5 bg-slate-950 rounded-lg border border-white/5 flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-2">
+                                      <img src={a.fotoUrl} className="w-8 h-8 rounded object-cover" alt="" />
+                                      <div>
+                                        <h5 className="text-xs font-bold text-white leading-tight">{a.nome}</h5>
+                                        <p className="text-[9px] text-amber-300 font-mono">{a.modalidade}</p>
+                                      </div>
+                                    </div>
+                                    <button
+                                      onClick={() => {
+                                        selectAthleteContext(a.id);
+                                        setActiveTab('dashboard');
+                                        alert(`Carregando cockpit do atleta órfão: ${a.nome}`);
+                                      }}
+                                      className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[9px] rounded font-mono transition inline-block cursor-pointer"
+                                    >
+                                      Analisar
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
+                    </div>
+
+                    <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 font-sans text-left">
+                      <h3 className="text-sm font-bold text-slate-200">GERENCIAMENTO METODOLÓGICO CLÍNICO</h3>
+                      <div className="p-4 bg-slate-950 rounded-xl border border-white/5 text-xs text-slate-400 space-y-2 leading-relaxed">
+                        <p>O Administrador Master tem controle absoluto sobre as fórmulas e equações do Mapa Neuroemocional de todos os usuários.</p>
+                        <ul className="list-disc pl-5 space-y-1 font-mono text-[11px]">
+                          <li>Fórmula Ativa: <code className="bg-slate-900 px-1 py-0.5 rounded font-mono text-cyan-300">OverallPerformance = Sum(All 10 Dimensions) / 10</code></li>
+                        </ul>
+                      </div>
+                    </div>
                   </div>
                 )}
 
-
-                {/* ========================================================
-                    TAB: BLUEPRINT & DELIVERY (MÓDULOS ESBOÇO CHAVE)
-                    ======================================================== */}
                 {activeTab === 'blueprint' && (
-                  <div className="space-y-8" id="blueprint-container">
+                  <div className="space-y-8 animate-fadeIn" id="blueprint-container">
                     
-                    <div className="bg-gradient-to-r from-blue-950/40 via-amber-950/20 to-slate-900 border border-amber-500/20 p-6 rounded-2xl">
-                      <div className="flex items-center gap-2 text-amber-400 text-xs font-mono font-bold tracking-widest uppercase mb-2">
-                        <Award className="w-5 h-5 animate-pulse" /> PITCH DE ENGENHARIA & PLANO DE MONETIZAÇÃO
+                    <div className="bg-gradient-to-r from-blue-950/50 via-[#071329] to-slate-900 border border-blue-500/20 p-6 rounded-2xl shadow-xl">
+                      <div className="flex items-center gap-2 text-cyan-400 text-xs font-mono font-bold tracking-widest uppercase mb-2">
+                        <Award className="w-5 h-5 animate-pulse text-cyan-400" /> SISTEMA OPERACIONAL O.N.D.A. | ARQUITETURA & DIAGNÓSTICO ELITE
                       </div>
-                      <h2 className="text-lg font-bold text-white font-sans leading-tight">ENTREGA DE PROJETO O.N.D.A. COMPLETE BLUEPRINT</h2>
+                      <h2 className="text-xl font-bold text-white font-sans leading-tight">ESPECIFICAÇÕES DE PRODUTO, UX E PSICOLOGIA DO ESPORTE</h2>
                       <p className="text-xs text-slate-300 max-w-4xl mt-2 leading-relaxed">
-                        Compilado tático e robusto sobre arquitetura escalável e plano mercadológico para transformar o O.N.D.A. na principal plataforma de performance mental esportiva da América Latina.
+                        Este documento consolida as especificações táticas sob a perspectiva de performance humana e engenharia de sistemas necessárias para conduzir o surfista profissional <strong className="text-cyan-300">Wiggolly Dantas (Guigui)</strong> de volta ao Championship Tour da WSL em 2026.
                       </p>
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                      {/* Part 1: Architecture & Databse schemas */}
-                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4">
-                        <h3 className="text-sm font-bold text-amber-300 font-mono tracking-wider flex items-center gap-2">
-                          <Database className="w-4 h-4" /> 1. ARQUITETURA E MODELAGEM DE BANCO DE DADOS
+                      {/* Arquitetura */}
+                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 shadow-lg">
+                        <h3 className="text-sm font-bold text-cyan-400 font-mono tracking-wider flex items-center gap-2 border-b border-white/5 pb-2">
+                          <Layers className="w-4 h-4 text-cyan-400" /> 1. ARQUITETURA DO SISTEMA OPERACIONAL (O.N.D.A. OS)
                         </h3>
-                        
-                        <div className="space-y-4">
-                          <div className="p-4 bg-slate-950 rounded-xl border border-white/5 text-xs space-y-2 leading-relaxed">
-                            <strong className="text-white block font-mono">A. Topologia Física de Microsserviços:</strong>
-                            <p className="text-slate-400">
-                              O sistema utiliza uma topologia SPA em React + Node.js Express no frontend, integrada com um gateway PostgreSQL via Cloud SQL. Um barramento secundário com Pub/Sub gerencia gatilhos inteligentes disparados ao O.N.D.A. AI (serviços de IA em nuvem de baixa latência).
-                            </p>
-                          </div>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          O <strong>O.N.D.A. OS</strong> foi projetado como um sistema fechado de microsserviços e persistência robusta, eliminando elementos de SaaS públicos ou complexidade corporativa:
+                        </p>
+                        <ul className="text-xs text-slate-400 space-y-2 list-disc list-inside">
+                          <li><strong>Frontend:</strong> Single Page Application (SPA) em React 18, Vite e Tailwind CSS, otimizado para renderização e interações de 60 FPS (responsividade Whoop/Apple).</li>
+                          <li><strong>Backend Core:</strong> Express local seguro com criptografia JWT de sessão e proxy reverso para os servidores de IA e Supabase.</li>
+                          <li><strong>Durable Storage (Cloud + Off-grid):</strong> Sincronização offline-first com PostgreSQL no Supabase, permitindo que o Guigui carregue logins e logs em praias remotas sem perda de integridade dos dados de campo.</li>
+                        </ul>
+                      </div>
 
-                          <div className="p-4 bg-slate-950 rounded-xl border border-white/5 text-xs space-y-2">
-                            <strong className="text-white block font-mono">B. Esquema Relacional de Atletas (PostgreSQL/SQL):</strong>
-                            <pre className="text-cyan-300 bg-slate-900/80 p-3 rounded text-[10px] overflow-x-auto font-mono">
-{`CREATE TABLE atletas (
+                      {/* Fluxo de Navegação */}
+                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 shadow-lg">
+                        <h3 className="text-sm font-bold text-cyan-400 font-mono tracking-wider flex items-center gap-2 border-b border-white/5 pb-2">
+                          <Compass className="w-4 h-4 text-cyan-400" /> 2. FLUXO DE NAVEGAÇÃO DE POUCO ATRITO (2 MIN MAX)
+                        </h3>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          O fluxo de UX foi lapidado para que o atleta complete todas as rotinas em menos de 120 segundos diários:
+                        </p>
+                        <div className="p-3 bg-slate-950 rounded-xl space-y-2 font-mono text-[10px] text-slate-400">
+                          <div className="flex items-center gap-2 text-cyan-300">
+                            <span className="font-bold">A. Entrada:</span> Biometria / Reconhecimento Facial (ou ID seguro)
+                          </div>
+                          <div className="flex items-center gap-2">
+                            🔻 <span className="text-white">B. Dashboard:</span> Visão rápida do Score atualizado
+                          </div>
+                          <div className="flex items-center gap-2">
+                            🔻 <span className="text-white">C. Check-In:</span> Sliders rápidos de 0 a 10 (energia, foco) + Gravação de áudio/vídeo
+                          </div>
+                          <div className="flex items-center gap-2">
+                            🔻 <span className="text-white">D. Ativação:</span> Execução de áudios de 12Hz do Protocolo Flow / Presença / Reset
+                          </div>
+                          <div className="flex items-center gap-2 text-cyan-300">
+                            <span className="font-bold">E. Fechamento:</span> ONDA AI formula recomendações e recalcula o Score da bateria
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Estrutura do O.N.D.A. Score */}
+                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 shadow-lg">
+                        <h3 className="text-sm font-bold text-cyan-400 font-mono tracking-wider flex items-center gap-2 border-b border-white/5 pb-2">
+                          <Sliders className="w-4 h-4 text-cyan-400" /> 3. ESTRUTURA DO O.N.D.A. SCORE DO ATLETA
+                        </h3>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          O índice proprietário (de 0 a 100) reflete as <strong>6 dimensões determinantes</strong> do atleta:
+                        </p>
+                        <div className="grid grid-cols-2 gap-3 text-[11px]">
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-white/5">
+                            <span className="text-cyan-400 font-bold block font-mono">1. FLOW (20%)</span>
+                            <span className="text-slate-400">Estado de imersão somatossensorial sem estresse.</span>
+                          </div>
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-white/5">
+                            <span className="text-teal-400 font-bold block font-mono">2. PRESENÇA (20%)</span>
+                            <span className="text-slate-400">Foco estrito no momento atual.</span>
+                          </div>
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-white/5">
+                            <span className="text-emerald-400 font-bold block font-mono">3. RECUPERAÇÃO (15%)</span>
+                            <span className="text-slate-400">Padrão de sono, HRV e repouso muscular.</span>
+                          </div>
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-white/5">
+                            <span className="text-amber-400 font-bold block font-mono">4. CONFIANÇA (15%)</span>
+                            <span className="text-slate-400">Firmeza psicológica na tomada de decisões.</span>
+                          </div>
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-white/5">
+                            <span className="text-purple-400 font-bold block font-mono">5. PRESSÃO (15%)</span>
+                            <span className="text-slate-400">Resposta à adversidade e prioridade.</span>
+                          </div>
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-white/5">
+                            <span className="text-rose-400 font-bold block font-mono">6. CONSISTÊNCIA (15%)</span>
+                            <span className="text-slate-400">Persistência nas rotinas sob cansaço.</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Algoritmo de Cálculo */}
+                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 shadow-lg">
+                        <h3 className="text-sm font-bold text-cyan-400 font-mono tracking-wider flex items-center gap-2 border-b border-white/5 pb-2">
+                          <Activity className="w-4 h-4 text-cyan-400" /> 4. ALGORITMO INICIAL DE CÁLCULO DO SCORE
+                        </h3>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          O score é computado no backend ponderando os inputs do check-in com as notas históricas de treino e campeonato.
+                        </p>
+                        <div className="p-4 bg-slate-950 rounded-xl space-y-2 border border-white/5">
+                          <div className="text-xs font-mono text-cyan-300">
+                            Fórmula: S = [ (F * 0.2) + (P * 0.2) + (R * 0.15) + (C * 0.15) + (Pr * 0.15) + (Co * 0.15) ] * 10
+                          </div>
+                          <p className="text-[11px] text-slate-400 leading-relaxed">
+                            <strong>Zonas de Prontidão:</strong>
+                          </p>
+                          <ul className="text-[11px] text-slate-400 space-y-1">
+                            <li>🟢 <strong className="text-emerald-400 font-mono font-bold">85 - 100: Zona Dourada</strong> - Estado ideal. Pronto para dominar baterias táticas em ondas pesadas.</li>
+                            <li>🟡 <strong className="text-amber-400 font-mono font-bold">60 - 84: Zona de Vigilância</strong> - Atenção a oscilações. Aplicar protocolo de FLOW imediato antes de entrar no mar.</li>
+                            <li>🔴 <strong className="text-rose-450 font-mono font-bold">0 - 59: Zona de Esgotamento</strong> - Cortisol alto. Entrar em ciclo de suspensão e aplicar o Protocolo RESET imediato de 15 minutos.</li>
+                          </ul>
+                        </div>
+                      </div>
+
+                      {/* Design System */}
+                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 shadow-lg">
+                        <h3 className="text-sm font-bold text-cyan-400 font-mono tracking-wider flex items-center gap-2 border-b border-white/5 pb-2">
+                          <User className="w-4 h-4 text-cyan-400" /> 5. DESIGN SYSTEM PREMIUM E WIREFRAMES
+                        </h3>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          Uma estética sóbria e focada baseada em referências como Apple Health e Whoop:
+                        </p>
+                        <ul className="text-xs text-slate-400 space-y-2">
+                          <li>🎨 <strong>Paleta de Cores:</strong> Deep Blue (#030712) para a imersão oceânica, Preto Absoluto (#020617) para foco lateral, Branco Puro (#ffffff) para clareza tipográfica, e Cinza Grafite premium.</li>
+                          <li>✍️ <strong>Tipografia Tática:</strong> Letras serifadas elegantes e Space Grotesk para contrastar dados do JetBrains Mono.</li>
+                          <li>📺 <strong>Layout / Wireframes:</strong> Sem molduras, com botões amplos para uso com dedos molhados na praia de forma instantânea.</li>
+                        </ul>
+                      </div>
+
+                      {/* Banco do Dados Relacional */}
+                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 shadow-lg">
+                        <h3 className="text-sm font-bold text-cyan-400 font-mono tracking-wider flex items-center gap-2 border-b border-white/5 pb-2">
+                          <Database className="w-4 h-4" /> 6. ESQUEMA DO BANCO DE DADOS RELACIONAL
+                        </h3>
+                        <pre className="text-cyan-300 bg-slate-950 p-3.5 rounded-xl text-[10px] overflow-x-auto font-mono scrollbar-thin">
+{`CREATE TABLE atletas_onda (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  nome VARCHAR(150) NOT NULL,
-  email VARCHAR(100) UNIQUE NOT NULL,
+  nome VARCHAR(100) NOT NULL,
   ranking VARCHAR(50),
-  objetivo TEXT,
-  criado_em TIMESTAMP DEFAULT NOW()
+  lesoes TEXT[],
+  patrocinadores TEXT[]
 );
 
-CREATE TABLE diarios_onda (
+CREATE TABLE diario_checkin (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  atleta_id UUID REFERENCES atletas(id) ON DELETE CASCADE,
-  energia INT CHECK (energia BETWEEN 1 AND 10),
-  presenca INT CHECK (presenca BETWEEN 1 AND 10),
-  como_estou TEXT,
-  data_log DATE DEFAULT CURRENT_DATE
+  atleta_id UUID REFERENCES atletas_onda(id),
+  energia INT, confianca INT,
+  clareza INT, presenca INT,
+  ansiedade INT, motivacao INT,
+  como_estou_hoje TEXT,
+  data_checkin DATE DEFAULT CURRENT_DATE
 );`}
-                            </pre>
-                          </div>
-                        </div>
+                        </pre>
                       </div>
 
-                      {/* Part 2: Monetization and LatAm Plan */}
-                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4">
-                        <h3 className="text-sm font-bold text-amber-300 font-mono tracking-wider flex items-center gap-2">
-                          <Compass className="w-4 h-4" /> 2. MODELO DE NEGÓCIOS & MONETIZAÇÃO ELITE
+                      {/* MVP & Validação */}
+                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 shadow-lg">
+                        <h3 className="text-sm font-bold text-cyan-400 font-mono tracking-wider flex items-center gap-2 border-b border-white/5 pb-2">
+                          <CheckCircle className="w-4 h-4 text-cyan-400" /> 7. MVP PILOTO DO ATLETA (VALOR REAL IMEDIATO)
                         </h3>
-                        
-                        <div className="space-y-4 text-xs text-slate-300 leading-relaxed">
-                          <div className="p-4 bg-slate-950 rounded-xl border border-white/5 space-y-1.5">
-                            <span className="font-bold text-white block">SaaS Premium para Confederações e Clubes:</span>
-                            <p className="text-slate-400">
-                              Venda corporativa (B2B) de planos de gestão mental de temporadas para grandes comitês (ex: Comitê Olímpico, Confederação Brasileira de Surf, clubes da Série A). Cobrança anual por atleta cadastrado.
-                            </p>
-                          </div>
-
-                          <div className="p-4 bg-slate-950 rounded-xl border border-white/5 space-y-1.5">
-                            <span className="font-bold text-white block">Licenciamento de Metodologia para Psicólogos:</span>
-                            <p className="text-slate-400">
-                              Os profissionais de psicologia desportiva pagam mensalidade recorrida de R$ 249,00 para gerenciar seus respectivos pacientes utilizando a interface de diagnóstico, relatórios pós-evento e sugestões da IA O.N.D.A. AI.
-                            </p>
-                          </div>
-
-                          <div className="p-4 bg-slate-950 rounded-xl border border-white/5 space-y-1.5">
-                            <span className="font-bold text-white block">Versão de Escala de Baixa Prontidão (B2C):</span>
-                            <p className="text-slate-400">
-                              Atletas amadores que treinam para Meia Maratona, Surf Amador, Triatlo e Crossfit podem assinar o plano "ONDA Flow Club" por R$ 39,90/mês para usarem a biblioteca de meditações táticas, diário e check-ins inteligentes autônomos.
-                            </p>
-                          </div>
-                        </div>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          O MVP atual entrega as metas de campo sem infraestrutura inflada:
+                        </p>
+                        <ul className="text-xs text-slate-400 space-y-1.5 list-disc list-inside">
+                          <li>Monitoramento contínuo das 6 flutuações cognitivas chave.</li>
+                          <li>Cronômetro nativo de bio-estimulação com ciclo guiado de respiração de 12Hz.</li>
+                          <li>Histórico documental e fita analítica do Challenger Series.</li>
+                          <li>Geração instantânea e blindagem de dados utilizando o Coach O.N.D.A..</li>
+                        </ul>
                       </div>
 
-                      {/* Part 3: LatAm Hegemon Roadmap */}
-                      <div className="lg:col-span-2 bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4">
-                        <h3 className="text-sm font-bold text-amber-300 font-mono tracking-wider flex items-center gap-2">
-                          <Zap className="w-4 h-4" /> 3. PLANO DE CONQUISTA DA AMÉRICA LATINA (FASES DE ROADMAP)
+                      {/* Escala e Transição SaaS */}
+                      <div className="bg-[#090f1d] p-6 rounded-2xl border border-white/5 space-y-4 shadow-lg">
+                        <h3 className="text-sm font-bold text-cyan-400 font-mono tracking-wider flex items-center gap-2 border-b border-white/5 pb-2">
+                          <Zap className="w-4 h-4 text-cyan-400" /> 8. ESTRATÉGIA DE CONQUISTA E ESCALA SAAS FUTURA
                         </h3>
-
-                        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                          {[
-                            { phase: 'FASE 1: MVP Piloto', desc: 'Validação estreita da ferramenta com Gabriel Medina na campanha de volta ao CT. Calibragem dos 12 módulos e segurança.' },
-                            { phase: 'FASE 2: Escala Brasil', desc: 'Tracionar o software para confederações brasileiras de esportes radicais (COB, CBSurf, CBTenis). Parcerias com clínicas físicas.' },
-                            { phase: 'FASE 3: Expansão LatAm', desc: 'Tradução integral para Espanhol. Lançamento em mercados prioritários como Argentina (futebol), Chile (esportes de neve) e Peru (surf de pointbreak).' },
-                            { phase: 'FASE 4: Wearable Sync', desc: 'Estreia da integração automatizada com Whoop, Garmin e Apple Watch para leitura de frequência cardíaca de variabilidade (HRV) em tempo real.' }
-                          ].map((item, id) => (
-                            <div key={id} className="p-4 bg-slate-950 rounded-xl border border-white/5 hover:border-amber-500/30 transition text-xs">
-                              <div className="font-mono font-bold text-amber-300 tracking-wider block mb-1">{item.phase}</div>
-                              <p className="text-slate-400 text-[11px] leading-relaxed">{item.desc}</p>
-                            </div>
-                          ))}
-                        </div>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          Após sedimentar o retorno do Guigui ao CT com o método, a arquitetura O.N.D.A OS pode ser tracionada comercialmente em escala global:
+                        </p>
+                        <ul className="text-xs text-slate-400 space-y-1.5 list-disc list-inside">
+                          <li><strong>Fase 1 (Validação de Elite):</strong> Case do Wiggolly Dantas na WSL 2026.</li>
+                          <li><strong>Fase 2 (SaaS Multitenant):</strong> Segregação de esquemas no Postgres para isolar dados de atletas (esquemas individuais por cliente, ex: confederações nacionais de surf e tênis).</li>
+                          <li><strong>Fase 3 (Licenciamento B2B2C):</strong> Modelos de assinatura por clube ou mensalidade para psicólogos credenciados.</li>
+                        </ul>
                       </div>
+
                     </div>
-
                   </div>
                 )}
 
+                  </>
+                )}
               </>
             )}
 
@@ -2318,7 +3411,753 @@ CREATE TABLE diarios_onda (
 
         </main>
 
+        {/* ========================================================
+            MODAL OVERLAY: CADASTRAR OU EDITAR MENTOR (ADMIN ONLY)
+            ======================================================== */}
+        {showMentorModal && (
+          <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-[#090f1d] border border-white/10 w-full max-w-lg rounded-2xl shadow-2xl p-6 relative font-sans text-left space-y-4 my-8">
+              <div className="flex justify-between items-center border-b border-white/5 pb-3">
+                <h3 className="text-md font-bold text-white flex items-center gap-2">
+                  <Database className="w-5 h-5 text-blue-400" />
+                  <span>{editingMentorId ? 'Editar Mentor Licenciado' : 'Cadastrar Novo Mentor O.N.D.A.'}</span>
+                </h3>
+                <button
+                  onClick={() => { setShowMentorModal(false); setEditingMentorId(null); }}
+                  className="text-slate-400 hover:text-white transition cursor-pointer text-sm"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveMentor} className="space-y-4 text-xs">
+                <div className="space-y-1">
+                  <label className="text-[10px] text-slate-400 uppercase font-mono block">Nome Completo</label>
+                  <input
+                    type="text"
+                    required
+                    value={newMentorForm.nome}
+                    onChange={(e) => setNewMentorForm({ ...newMentorForm, nome: e.target.value })}
+                    className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none focus:ring-1 focus:ring-blue-500 placeholder-slate-600"
+                    placeholder="Ex: Dr. Roberto Marques"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">E-mail Corporativo</label>
+                    <input
+                      type="email"
+                      required
+                      value={newMentorForm.email}
+                      onChange={(e) => setNewMentorForm({ ...newMentorForm, email: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none focus:ring-1 focus:ring-blue-500 placeholder-slate-600"
+                      placeholder="Ex: roberto.marques@onda.com"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Senha de Acesso</label>
+                    <input
+                      type="text"
+                      required
+                      value={newMentorForm.senha}
+                      onChange={(e) => setNewMentorForm({ ...newMentorForm, senha: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none focus:ring-1 focus:ring-blue-500 placeholder-slate-600 font-mono"
+                      placeholder="Ex: 123"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Especialidade / Foco Médico</label>
+                    <input
+                      type="text"
+                      value={newMentorForm.especialidade}
+                      onChange={(e) => setNewMentorForm({ ...newMentorForm, especialidade: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none focus:ring-1 focus:ring-blue-500 placeholder-slate-600"
+                      placeholder="Ex: Neuropsicologia de Elite"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Região / Local de Atendimento</label>
+                    <input
+                      type="text"
+                      value={newMentorForm.regiao}
+                      onChange={(e) => setNewMentorForm({ ...newMentorForm, regiao: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none focus:ring-1 focus:ring-blue-500 placeholder-slate-600"
+                      placeholder="Ex: São Paulo, SP"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Telefone de Contato</label>
+                    <input
+                      type="text"
+                      value={newMentorForm.telefone}
+                      onChange={(e) => setNewMentorForm({ ...newMentorForm, telefone: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none focus:ring-1 focus:ring-blue-500 placeholder-slate-600"
+                      placeholder="Ex: (11) 98765-4321"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Capacidade Máxima de Atletas</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      required
+                      value={newMentorForm.atletasMaximos}
+                      onChange={(e) => setNewMentorForm({ ...newMentorForm, atletasMaximos: Number(e.target.value) || 10 })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-3 pt-3 border-t border-white/5">
+                  <button
+                    type="button"
+                    onClick={() => { setShowMentorModal(false); setEditingMentorId(null); }}
+                    className="px-4 py-2 bg-slate-950 hover:bg-slate-900 border border-white/5 rounded-xl transition font-bold cursor-pointer text-slate-300"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold transition cursor-pointer"
+                  >
+                    {editingMentorId ? 'Salvar Alterações' : 'Conceder Licença'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================
+            MODAL OVERLAY: CADASTRAR NOVO ATLETA DENTRO DO SAAS
+            ======================================================== */}
+        {showAthleteModal && (
+          <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-[#090f1d] border border-white/10 w-full max-w-2xl rounded-2xl shadow-2xl p-6 relative font-sans text-left space-y-4 my-8">
+              <div className="flex justify-between items-center border-b border-white/5 pb-3">
+                <h3 className="text-md font-bold text-white flex items-center gap-2">
+                  <Users className="w-5 h-5 text-indigo-400" />
+                  <span>Cadastrar Atleta de Alto Rendimento</span>
+                </h3>
+                <button
+                  onClick={() => setShowAthleteModal(false)}
+                  className="text-slate-400 hover:text-white transition cursor-pointer text-sm"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleRegisterAthlete} className="space-y-4 text-xs">
+                
+                {/* 1. MENTOR ASSIGNMENT SELECT DROPDOWN */}
+                <div className="p-3.5 bg-indigo-950/20 border border-indigo-500/15 rounded-xl space-y-1">
+                  <label className="text-[10px] text-indigo-300 uppercase font-mono font-bold block">Vincular a este Mentor Autorizado</label>
+                  <select
+                    value={newAthleteForm.mentorId}
+                    onChange={(e) => setNewAthleteForm({ ...newAthleteForm, mentorId: e.target.value })}
+                    className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer text-xs font-semibold"
+                  >
+                    {mentorsList.length === 0 ? (
+                      <option value="mentor-1">Dr. Roberto Marques (Mentor Padrão)</option>
+                    ) : (
+                      mentorsList.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.nome} — {m.especialidade} ({m.regiao})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <p className="text-[9px] text-slate-400 leading-normal mt-1">
+                    O atleta ficará associado diretamente à carteira e aos relatórios de evolução clínica deste profissional de rendimento mental.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Nome do Atleta</label>
+                    <input
+                      type="text"
+                      required
+                      value={newAthleteForm.nome}
+                      onChange={(e) => setNewAthleteForm({ ...newAthleteForm, nome: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none"
+                      placeholder="Ex: Thiago Swell"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">E-mail de Login</label>
+                    <input
+                      type="email"
+                      required
+                      value={newAthleteForm.email}
+                      onChange={(e) => setNewAthleteForm({ ...newAthleteForm, email: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none"
+                      placeholder="Ex: thiago.swell@onda.com"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Senha de Acesso</label>
+                    <input
+                      type="text"
+                      required
+                      value={newAthleteForm.senha}
+                      onChange={(e) => setNewAthleteForm({ ...newAthleteForm, senha: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none font-mono"
+                      placeholder="Ex: 123"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Modalidade Esportiva</label>
+                    <input
+                      type="text"
+                      value={newAthleteForm.modalidade}
+                      onChange={(e) => setNewAthleteForm({ ...newAthleteForm, modalidade: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none"
+                      placeholder="Ex: Surf CT / Skate Park Pro"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Ranking Atual no Circuito</label>
+                    <input
+                      type="text"
+                      value={newAthleteForm.rankingAtual}
+                      onChange={(e) => setNewAthleteForm({ ...newAthleteForm, rankingAtual: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none"
+                      placeholder="Ex: 5º lugar no Ranking do CT"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] text-slate-400 uppercase font-mono block">Objetivo Principal de Temporada</label>
+                  <input
+                    type="text"
+                    value={newAthleteForm.objetivoPrincipal}
+                    onChange={(e) => setNewAthleteForm({ ...newAthleteForm, objetivoPrincipal: e.target.value })}
+                    className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none"
+                    placeholder="Ex: Obter vaga nas Olimpíadas e restaurar o flow state sob pressão..."
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] text-slate-400 uppercase font-mono block">Link da Foto de Perfil</label>
+                  <input
+                    type="text"
+                    value={newAthleteForm.fotoUrl}
+                    onChange={(e) => setNewAthleteForm({ ...newAthleteForm, fotoUrl: e.target.value })}
+                    className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none font-mono"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Staff Técnico: Coach Mental</label>
+                    <input
+                      type="text"
+                      value={newAthleteForm.coachMental}
+                      onChange={(e) => setNewAthleteForm({ ...newAthleteForm, coachMental: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Staff Técnico: Shaper / Fornecedor Técnico</label>
+                    <input
+                      type="text"
+                      value={newAthleteForm.shaper}
+                      onChange={(e) => setNewAthleteForm({ ...newAthleteForm, shaper: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Sponsors / Patrocinadores (separados por vírgula)</label>
+                    <input
+                      type="text"
+                      value={newAthleteForm.patrocinadoresText}
+                      onChange={(e) => setNewAthleteForm({ ...newAthleteForm, patrocinadoresText: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none"
+                      placeholder="Ex: Oi, Corona, Monster"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase font-mono block">Limitações / Histórico de Lesões Recentes</label>
+                    <input
+                      type="text"
+                      value={newAthleteForm.historicoLesoesText}
+                      onChange={(e) => setNewAthleteForm({ ...newAthleteForm, historicoLesoesText: e.target.value })}
+                      className="w-full bg-slate-950 border border-white/5 rounded-xl p-3 text-white focus:outline-none"
+                      placeholder="Ex: Entorse leve do joelho esquerdo"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-3 pt-3 border-t border-white/5">
+                  <button
+                    type="button"
+                    onClick={() => setShowAthleteModal(false)}
+                    className="px-4 py-2 bg-slate-950 hover:bg-slate-900 border border-white/5 rounded-xl transition font-bold cursor-pointer text-slate-300"
+                  >
+                    Voltar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold transition cursor-pointer"
+                  >
+                    Integrar Atleta à O.N.D.A.
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================
+            MODAL OVERLAY: CONTROLE DE FLUXO & SINTONIA DO MENTOR
+            ======================================================== */}
+        {showCoachEntranceSelector && currentRole === 'coach' && (
+          <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-fade-in" id="mentor-entrance-overlay">
+            <div className="bg-[#090f1d] border border-white/10 w-full max-w-2xl rounded-2xl shadow-2xl p-6 relative font-sans text-left space-y-5 my-8">
+              
+              <div className="flex justify-between items-center border-b border-white/5 pb-4">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <Activity className="w-5 h-5 text-indigo-400" />
+                    <span>Sintonizar Cockpit de Alto Rendimento</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Como Mentor, selecione com qual atleta de elite irá trabalhar nesta sessão ou integre um novo perfil.
+                  </p>
+                </div>
+                {/* Permite fechar se já houver um atleta sintonizado */}
+                {selectedAthleteId && (
+                  <button
+                    onClick={() => setShowCoachEntranceSelector(false)}
+                    className="text-slate-400 hover:text-white transition cursor-pointer text-sm"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              {athletesList.length > 0 ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-2.5 max-h-[280px] overflow-y-auto pr-1">
+                    {athletesList.map((a) => {
+                      const isSelected = selectedAthleteId === a.id;
+                      return (
+                        <div
+                          key={a.id}
+                          onClick={() => {
+                            selectAthleteContext(a.id);
+                            setShowCoachEntranceSelector(false);
+                          }}
+                          className={`p-3.5 rounded-xl border transition-all flex items-center justify-between gap-4 cursor-pointer text-left ${
+                            isSelected
+                              ? 'bg-indigo-950/40 border-indigo-500/50 shadow-md shadow-indigo-500/5'
+                              : 'bg-slate-950 hover:bg-slate-900 border-white/5'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <img src={a.fotoUrl} className="w-11 h-11 rounded-lg object-cover" alt="" />
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-slate-200 text-sm">{a.nome}</span>
+                                <span className="text-[9px] bg-[#1e293b] text-indigo-300 px-1.5 py-0.5 rounded font-mono uppercase font-bold">
+                                  {a.rankingAtual || 'Elite'}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-cyan-400 font-mono mt-0.5">{a.modalidade}</p>
+                              <p className="text-[10px] text-slate-500 mt-0.5 flex items-center gap-1">
+                                <span className="font-bold text-slate-400">E-mail:</span> {a.email}
+                              </p>
+                            </div>
+                          </div>
+                          
+                          <button
+                            type="button"
+                            className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition font-sans ${
+                              isSelected
+                                ? 'bg-indigo-500/20 text-indigo-300 pointer-events-none'
+                                : 'bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer'
+                            }`}
+                          >
+                            {isSelected ? 'Sintonizado' : 'Sintonizar'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex justify-between items-center pt-3 border-t border-white/5 flex-wrap gap-2">
+                    <p className="text-[10px] text-slate-400 max-w-xs leading-normal">
+                      Pressione um atleta para carregar imediatamente todos os seus dados clínicos, diários mentais e logs de estresse cortical.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCoachEntranceSelector(false);
+                        setShowAthleteModal(true);
+                      }}
+                      className="bg-indigo-900/40 hover:bg-indigo-900/80 text-indigo-300 border border-indigo-500/20 font-bold px-4 py-2 rounded-xl text-[11px] flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Cadastrar Novo Atleta</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4 font-sans">
+                  <div className="p-4 bg-amber-500/10 border border-amber-500/25 rounded-xl space-y-1.5 text-left text-xs text-amber-300">
+                    <span className="font-bold uppercase tracking-wider text-[10px] block font-mono">⚠️ Nenhum Atleta sob Tutoria</span>
+                    <p className="leading-relaxed">
+                      Não há nenhum atleta cadastrado para a sua conta de mentor até o momento. Todos os dados das planilhas, notas cortical, diários mentais e históricos do atleta devem estar sintonizados a um perfil de atleta real de alto rendimento.
+                    </p>
+                  </div>
+
+                  <div className="bg-slate-950 p-4 rounded-xl border border-white/5 space-y-3">
+                    <span className="font-bold text-white text-xs block border-b border-white/5 pb-2 uppercase tracking-wide">Ficha de Cadastro do Atleta (Salvo no Banco de Dados)</span>
+                    
+                    <form onSubmit={async (e) => {
+                      await handleRegisterAthlete(e);
+                      setShowCoachEntranceSelector(false);
+                    }} className="space-y-4 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-[10px] text-slate-400 uppercase font-mono block">Nome Completo do Atleta *</label>
+                          <input
+                            type="text"
+                            required
+                            value={newAthleteForm.nome}
+                            onChange={(e) => setNewAthleteForm({ ...newAthleteForm, nome: e.target.value })}
+                            className="w-full bg-[#090f1d] border border-white/5 rounded-lg p-2.5 text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                            placeholder="Ex: Wiggolly Dantas"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] text-slate-400 uppercase font-mono block">Endereço de E-mail *</label>
+                          <input
+                            type="email"
+                            required
+                            value={newAthleteForm.email}
+                            onChange={(e) => setNewAthleteForm({ ...newAthleteForm, email: e.target.value })}
+                            className="w-full bg-[#090f1d] border border-white/5 rounded-lg p-2.5 text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                            placeholder="Ex: viveravidasonhada@gmail.com"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-[10px] text-slate-400 uppercase font-mono block">Senha de Acesso do Atleta</label>
+                          <input
+                            type="password"
+                            value={newAthleteForm.senha}
+                            onChange={(e) => setNewAthleteForm({ ...newAthleteForm, senha: e.target.value })}
+                            className="w-full bg-[#090f1d] border border-white/5 rounded-lg p-2.5 text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                            placeholder="123"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] text-slate-400 uppercase font-mono block">Modalidade Esportiva</label>
+                          <input
+                            type="text"
+                            value={newAthleteForm.modalidade}
+                            onChange={(e) => setNewAthleteForm({ ...newAthleteForm, modalidade: e.target.value })}
+                            className="w-full bg-[#090f1d] border border-white/5 rounded-lg p-2.5 text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                            placeholder="Surf de Alta Performance"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-[10px] text-slate-400 uppercase font-mono block">Ranking Atual</label>
+                          <input
+                            type="text"
+                            value={newAthleteForm.rankingAtual}
+                            onChange={(e) => setNewAthleteForm({ ...newAthleteForm, rankingAtual: e.target.value })}
+                            className="w-full bg-[#090f1d] border border-white/5 rounded-lg p-2.5 text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                            placeholder="Championship Tour Candidate"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] text-slate-400 uppercase font-mono block">Objetivo Principal de Rendimento</label>
+                          <input
+                            type="text"
+                            value={newAthleteForm.objetivoPrincipal}
+                            onChange={(e) => setNewAthleteForm({ ...newAthleteForm, objetivoPrincipal: e.target.value })}
+                            className="w-full bg-[#090f1d] border border-white/5 rounded-lg p-2.5 text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                            placeholder="Equilíbrio mental e foco total"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-3 pt-3 border-t border-white/5">
+                        <button
+                          type="submit"
+                          className="px-6 py-2.5 bg-indigo-650 hover:bg-indigo-600 text-white rounded-xl font-bold transition cursor-pointer text-xs flex items-center justify-center gap-2 w-full sm:w-auto mt-2"
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>Cadastrar & Sintonizar Cockpit</span>
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+            </div>
+          </div>
+        )}
+
       </div>
+
+      {/* SPRINT 1 MODALS */}
+      {/* Checkin Modal */}
+      {showCheckinModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#030712]/80 backdrop-blur-sm">
+          <div className="bg-[#090f1d] border border-white/10 p-6 rounded-2xl w-full max-w-md shadow-2xl relative">
+            <h3 className="text-xl font-bold text-white mb-2">Check-in O.N.D.A.</h3>
+            <p className="text-xs text-slate-400 mb-6 leading-relaxed">Avalie sua condição agora. O Coach O.N.D.A. determinará qual ativação seu sistema nervoso precisa neste instante.</p>
+            
+            <div className="space-y-3 mb-6">
+              {[
+                { state: 'Hipervigilância', desc: 'Acelerado, ansioso, mente não para' },
+                { state: 'Letargia', desc: 'Desmotivado, sem energia, pesado' },
+                { state: 'Hipercontrole', desc: 'Tenso, rígido, tentando forçar resultados' },
+                { state: 'Fadiga', desc: 'Exausto física ou mentalmente' },
+                { state: 'Dispersão', desc: 'Desfocado, não consegue manter a atenção' }
+              ].map((opt) => (
+                <button
+                  key={opt.state}
+                  onClick={() => setCheckinStateSelection(opt.state)}
+                  className={`w-full text-left p-3 rounded-xl border transition-all ${
+                    checkinStateSelection === opt.state
+                      ? 'bg-cyan-500/10 border-cyan-500/50 text-cyan-300 ring-1 ring-cyan-500/30'
+                      : 'bg-slate-900 border-white/5 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <div className="font-bold text-sm">{opt.state}</div>
+                  <div className="text-[11px] text-slate-500">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex gap-3">
+              <button
+                onClick={() => setShowCheckinModal(false)}
+                className="flex-1 bg-white/5 hover:bg-white/10 text-white font-bold py-3 rounded-xl text-xs transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleCheckinSubmit}
+                className="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-3 rounded-xl text-xs transition cursor-pointer"
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SPRINT 3: Coach Recommendation Modal */}
+      {showCoachRecommendationModal && currentCoachInsight && activeActivationConfig && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#030712]/90 backdrop-blur-md animate-in zoom-in-95 duration-200">
+          <div className="bg-[#090f1d] border border-cyan-500/30 p-8 rounded-3xl w-full max-w-xl shadow-[0_0_50px_rgba(6,182,212,0.15)] relative">
+            <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-cyan-900 border border-cyan-500/50 text-cyan-300 font-mono text-[10px] px-3 py-1 rounded-full tracking-widest uppercase flex items-center gap-2">
+              <Brain className="w-3 h-3" /> Coach O.N.D.A.
+            </div>
+
+            <div className="mt-4 mb-6">
+              <p className="text-lg text-white leading-relaxed font-light italic text-center">
+                "{currentCoachInsight.coachMessage}"
+              </p>
+            </div>
+
+            <div className="bg-slate-900/50 border border-white/5 rounded-2xl p-5 mb-8">
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-4">
+                <div>
+                  <div className="text-[10px] text-slate-500 font-mono mb-1 uppercase tracking-widest">Recomendação</div>
+                  <h4 className="text-xl font-bold text-white">{activeActivationConfig.name}</h4>
+                </div>
+                <div className="bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 text-xs px-3 py-1.5 rounded-lg font-mono">
+                  {currentCoachInsight.recommendedTransition}
+                </div>
+              </div>
+              <p className="text-xs text-slate-400 mb-4">{currentCoachInsight.methodologicalJustification}</p>
+              
+              <div className="flex items-center gap-4 text-xs font-mono text-slate-500 border-t border-white/5 pt-4">
+                <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {activeActivationConfig.estimatedTimeMin} MIN</span>
+                <span className="flex items-center gap-1"><Layers className="w-3.5 h-3.5" /> {activeActivationConfig.category}</span>
+              </div>
+            </div>
+
+            <div className="flex gap-4">
+              <button
+                onClick={() => setShowCoachRecommendationModal(false)}
+                className="flex-1 bg-white/5 hover:bg-white/10 text-white font-bold py-3.5 rounded-xl text-sm transition cursor-pointer"
+              >
+                Dispensar
+              </button>
+              <button
+                onClick={handleStartRecommendedSession}
+                className="flex-[2] bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-3.5 rounded-xl text-sm transition cursor-pointer shadow-lg shadow-cyan-500/20"
+              >
+                Iniciar Ativação
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Session Modal */}
+      {showSessionModal && currentSession && activeActivationConfig && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center p-4 bg-[#030712] animate-in fade-in duration-300">
+          <div className="absolute top-8 left-8 text-cyan-500 font-mono text-xs flex items-center gap-2">
+            <Activity className="w-4 h-4 animate-pulse" /> SESSÃO DE ATIVAÇÃO O.N.D.A.
+          </div>
+          
+          <div className="max-w-3xl w-full text-center space-y-8 mt-12">
+            <div>
+              <div className="text-slate-400 text-sm font-mono mb-2 uppercase tracking-widest">{activeActivationConfig.code}</div>
+              <h2 className="text-4xl md:text-5xl font-bold text-white tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-cyan-300">
+                {activeActivationConfig.name}
+              </h2>
+              <p className="text-slate-400 max-w-lg mx-auto mt-4 text-sm leading-relaxed">{activeActivationConfig.objective}</p>
+            </div>
+
+            <div className="flex items-center justify-center gap-2 mt-8">
+              {activeActivationConfig.steps.map((step, idx) => (
+                <div key={idx} className={`h-1.5 rounded-full transition-all duration-500 ${idx === activationStepIndex ? 'w-12 bg-cyan-400' : idx < activationStepIndex ? 'w-6 bg-cyan-800' : 'w-6 bg-slate-800'}`} />
+              ))}
+            </div>
+
+            <div className="bg-slate-900/50 border border-white/5 rounded-3xl p-8 max-w-xl mx-auto relative overflow-hidden min-h-[300px] flex flex-col justify-center">
+              {activeActivationConfig.steps[activationStepIndex]?.animation === 'breathe' && (
+                <div className="absolute inset-0 bg-cyan-500/5 animate-pulse duration-[4000ms]" />
+              )}
+              {activeActivationConfig.steps[activationStepIndex]?.animation === 'pulse' && (
+                <div className="absolute inset-0 bg-orange-500/5 animate-ping duration-[1000ms]" />
+              )}
+              {activeActivationConfig.steps[activationStepIndex]?.animation === 'focus' && (
+                <div className="absolute inset-0 flex items-center justify-center">
+                   <div className="w-full h-[2px] bg-cyan-500/20 shadow-[0_0_15px_rgba(6,182,212,0.5)]" />
+                </div>
+              )}
+              
+              <div className="relative z-10">
+                <div className="text-cyan-500 font-mono text-sm mb-4 uppercase tracking-wider font-bold">
+                  Etapa {activationStepIndex + 1}: {activeActivationConfig.steps[activationStepIndex]?.name}
+                </div>
+                <h3 className="text-3xl font-bold text-white mb-4">
+                  {activeActivationConfig.steps[activationStepIndex]?.instruction}
+                </h3>
+                <p className="text-slate-400 text-lg">
+                  {activeActivationConfig.steps[activationStepIndex]?.subInstruction}
+                </p>
+              </div>
+            </div>
+
+            <div className="relative w-48 h-48 mx-auto flex items-center justify-center my-8">
+              <div className="absolute inset-0 rounded-full bg-cyan-500/10 border border-cyan-500/20 animate-ping duration-[3000ms]" />
+              <div className="absolute inset-2 rounded-full bg-cyan-500/20 border border-cyan-500/30 animate-pulse" />
+              <div className="w-32 h-32 rounded-full bg-gradient-to-br from-slate-800 to-slate-900 border border-white/10 flex flex-col items-center justify-center shadow-2xl relative z-10">
+                <span className="text-3xl font-mono font-light text-cyan-300 tracking-wider">
+                  {Math.floor(activationStepTimeLeft / 60).toString().padStart(2, '0')}:{(activationStepTimeLeft % 60).toString().padStart(2, '0')}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-row justify-center gap-4 max-w-md mx-auto">
+              <button
+                onClick={() => {
+                  setShowSessionModal(false);
+                  setIsSessionTimerRunning(false);
+                }}
+                className="flex-1 bg-slate-800 border border-white/10 hover:bg-slate-700 text-white font-bold py-4 rounded-2xl text-sm transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              {isSessionTimerRunning ? (
+                <button
+                  onClick={() => setIsSessionTimerRunning(false)}
+                  className="flex-1 bg-slate-700 border border-white/10 hover:bg-slate-600 text-white font-bold py-4 rounded-2xl text-sm transition cursor-pointer"
+                >
+                  Pausar
+                </button>
+              ) : (
+                <button
+                  onClick={() => setIsSessionTimerRunning(true)}
+                  className="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-4 rounded-2xl text-sm transition cursor-pointer shadow-lg shadow-cyan-500/20"
+                >
+                  Retomar
+                </button>
+              )}
+              <button
+                onClick={handleFinishSession}
+                className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-4 rounded-2xl text-sm transition cursor-pointer shadow-lg shadow-emerald-500/20"
+              >
+                Concluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Session Feedback Modal */}
+      {showSessionFeedback && currentSession && activeActivationConfig && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#030712]/90 backdrop-blur-md">
+          <div className="bg-[#090f1d] border border-white/10 p-8 rounded-3xl w-full max-w-md shadow-2xl relative text-center">
+            <div className="w-16 h-16 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center mx-auto mb-6">
+              <CheckCircle className="w-8 h-8" />
+            </div>
+            
+            <h3 className="text-2xl font-bold text-white mb-2">Sessão Concluída</h3>
+            <p className="text-sm text-slate-400 mb-8">O sistema registrou sua prática. Parabéns.</p>
+            
+            <div className="space-y-4 mb-8 text-left">
+              <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block ml-1">Como você se sente agora?</label>
+              
+              <div className="space-y-2">
+                {activeActivationConfig.feedbackOptions.map((opt) => (
+                  <button
+                    key={opt}
+                    onClick={() => setSessionFeedbackInput(opt)}
+                    className={`w-full text-left p-4 rounded-xl border transition-all ${
+                      sessionFeedbackInput === opt
+                        ? 'bg-cyan-500/10 border-cyan-500/50 text-cyan-300 ring-1 ring-cyan-500/30'
+                        : 'bg-slate-900 border-white/5 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="font-bold text-sm">{opt}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              onClick={handleSaveSessionFeedback}
+              className="w-full bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-4 rounded-xl text-sm transition cursor-pointer"
+            >
+              Registrar no Histórico
+            </button>
+          </div>
+        </div>
+      )}
 
     </div>
   );

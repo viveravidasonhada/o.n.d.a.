@@ -26,6 +26,17 @@ export interface AtletaPerfil {
     titulo: string;
     descricao: string;
   }[];
+  mentorId?: string;
+}
+
+export interface Mentor {
+  id: string;
+  nome: string;
+  email: string;
+  especialidade: string;
+  telefone: string;
+  regiao: string;
+  atletasMaximos: number;
 }
 
 export type ONDADimension = 
@@ -93,9 +104,23 @@ export interface DiarioRegistro {
   videoMockUri?: string;
 }
 
+export interface Session {
+  session_id: string;
+  athlete_id: string;
+  started_at: string;
+  ended_at: string | null;
+  initial_state: string;
+  recommended_activation: string;
+  activation_executed: string;
+  completed: boolean;
+  final_state: string;
+  feedback: string;
+  metadata: any;
+}
+
 export interface ProtocoloUtilizacao {
   id: string;
-  protocoloTipo: 'FLOW' | 'PRESENCA' | 'RESET';
+  protocoloTipo: 'FLOW' | 'PRESENCA' | 'RESET' | 'IGNITION' | 'DEEP_REST' | 'THE_ZONE';
   data: string;
   duracaoMinutos: number;
   focoAntes: number; // 1-10
